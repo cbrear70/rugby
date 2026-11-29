@@ -3090,7 +3090,7 @@ function drlToTeam(x){
    The drill sheet as an A4 PDF to print or send: its details and notes, then its animations, pages and links in order.
    An animation can't move on paper, so it comes as stills, 4 to a row: from when the first player sets off, no more
    than 7 frames apart, 4 to 8 of them (as many as it takes to reach the end, so only a very long one stops before it;
-   the last still says End only when it is), each showing where everyone is then, the run so far solid and the rest faded. The PDF is
+   the last still says End only when it is), each showing where everyone is then, the run so far solid and the rest faded (a row's lines stop at its last still; the second row's start at its first). The PDF is
    written here (Helvetica, JPEG stills), with nothing to load. */
 const PDF_W = 595.28, PDF_H = 841.89, PDF_M = 42;
 // the frames to show: from where something starts moving, evenly spread up to when the last one arrives, never more
@@ -3115,13 +3115,14 @@ function stillBox(m, ar){
   if(w / h > ar){ const nh = w / ar; y0 -= (nh - h) / 2; h = nh; } else { const nw = h * ar; x0 -= (nw - w) / 2; w = nw; }
   return [x0, y0, w, h];
 }
-function stillSvg(m, f, box, W, H){
+// lines are drawn only between frames a and b (each row of stills shows its own part of the runs)
+function stillSvg(m, f, box, W, H, a = 0, b = lastOf(m)){
   const pl = ps => ps.map(p => p[0].toFixed(2) + ',' + p[1].toFixed(2)).join(' ');
   let runs = '', toks = '';
   for(const id of iconIds(m)){
     const col = id === 'ball' ? '#FFFFFF' : moveColor(m, id), pts = [...Array(framesOf(m))].map((_, k) => iconPos(m, id, k)), dash = id === 'ball' ? ' stroke-dasharray="1 .8"' : '';
-    runs += `<polyline points="${pl(pts)}" fill="none" stroke="${col}" stroke-width=".45" stroke-linecap="round" stroke-linejoin="round" opacity=".3"${dash}/>`;
-    if(f > 0) runs += `<polyline points="${pl(pts.slice(0, f + 1))}" fill="none" stroke="${col}" stroke-width=".55" stroke-linecap="round" stroke-linejoin="round"${dash}/>`;
+    runs += `<polyline points="${pl(pts.slice(a, b + 1))}" fill="none" stroke="${col}" stroke-width=".45" stroke-linecap="round" stroke-linejoin="round" opacity=".3"${dash}/>`;
+    if(f > a) runs += `<polyline points="${pl(pts.slice(a, f + 1))}" fill="none" stroke="${col}" stroke-width=".55" stroke-linecap="round" stroke-linejoin="round"${dash}/>`;
     const p = iconPos(m, id, f);
     if(id === 'ball'){ toks += ballSVG({x: p[0], y: p[1]}); continue; }
     const tc = textOn(col), fs = id.length > 1 ? 5.1 : 5.8;
@@ -3244,12 +3245,14 @@ async function drlPdf(x, ex = []){
       doc.para('Animation: ' + m.name, {size: 13, bold: true}); doc.y += 2;
       if(m.desc) { doc.para(m.desc, {size: 10}); doc.y += 2; }
       const np = iconIds(m).filter(i => i !== 'ball').length;
-      doc.para(`${clsName(catOf(m))} · ${np} player${np === 1 ? '' : 's'}${m.icons.ball ? ' + ball' : ''} · ${secs(framesOf(m))}. Faded lines show each whole run; solid lines show the run so far.`, {size: 8.5, color: '.4 .4 .4'});
+      doc.para(`${clsName(catOf(m))} · ${np} player${np === 1 ? '' : 's'}${m.icons.ball ? ' + ball' : ''} · ${secs(framesOf(m))}. Faded lines show where each run goes; solid lines show the run so far.`, {size: 8.5, color: '.4 .4 .4'});
       doc.y += 4;
       const fs = stillFrames(m), box = stillBox(m, 62 / 88), x0 = PDF_M + (CW - (Math.min(n, fs.length) * cw + (Math.min(n, fs.length) - 1) * gap)) / 2;
+      // the first row's lines run up to its last still; the next row's from its first still on
+      const rowSpan = k => k < n ? [0, fs[Math.min(n, fs.length) - 1]] : [fs[n], lastOf(m)];
       for(let k = 0; k < fs.length; k++){
         if(k % n === 0){ if(k) doc.y += 6; doc.room(ch + 20); }
-        const top = doc.y - (k % n ? ch + 16 : 0), im = await svgJpeg(stillSvg(m, fs[k], box, W, H), W, H), left = x0 + (k % n) * (cw + gap);
+        const top = doc.y - (k % n ? ch + 16 : 0), im = await svgJpeg(stillSvg(m, fs[k], box, W, H, ...rowSpan(k)), W, H), left = x0 + (k % n) * (cw + gap);
         doc.image(im, left, top, cw, ch); doc.rect(left, top, cw, ch, '.75 .75 .75');
         const cap = `${k + 1}. ${fs[k] === 0 ? 'Start' : fs[k] >= fs.end ? 'End' : 'Frame ' + (fs[k] + 1)}`;
         doc.y = top + ch + 4; doc.text(cap, left + (cw - textW(cap, 9, true)) / 2, 9, {bold: true}); doc.y = top + ch + 16;
@@ -7033,7 +7036,7 @@ function showHats(){
     ${canHelp() ?'<button class="btn ghost wide" id="hatHelp">Help for coaches and admins</button>' : ''}
     <p class="hint">A code can join you to a team or club, make you a coach or admin, or link your child: it does whatever it was made for.</p>
     <p class="hint">Each role has its own tabs. Coaches, team admins, club admins, players and parents each see only their own tools.</p>
-    <p class="hint" style="text-align:center">Version 29 Nov 2026, 14:03</p>`,
+    <p class="hint" style="text-align:center">Version 29 Nov 2026, 14:09</p>`,
     el => {
       $$('[data-hat]', el).forEach(b => b.addEventListener('click', () => { const [kind, id] = b.dataset.hat.split('|'); setHat(hs.find(x => x.kind === kind && x.id === id)); }));
       $('#hatJoin', el).addEventListener('click', () => { closeSheet(); showGate(true); });
@@ -7865,7 +7868,7 @@ async function sendSupport(place, topic, msg, email){
   const id = now + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(36).padStart(2, '0')).join('');
   await fb('POST', ':commit', {writes: [{update: {name: DOCNAME('support/' + id), fields: {kind: sv(place.kind), club: sv(place.club), group: sv(place.group),
     name: sv(place.name), who: sv(place.who), topic: sv(topic), msg: sv(msg), email: sv(email), by: sv(uid), at: {integerValue: String(now)}, status: sv('new'),
-    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('29 Nov 2026, 14:03'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
+    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('29 Nov 2026, 14:09'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
     currentDocument: {exists: false}}]});
 }
 // this phone's requests and their answers, newest first
