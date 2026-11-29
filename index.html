@@ -3181,7 +3181,7 @@ function PdfDoc(){
     rect(x, top, w, h, color){ cur.push(`${color} RG .5 w ${x.toFixed(2)} ${fy(top + h)} ${w.toFixed(2)} ${h.toFixed(2)} re S`); },
     image(im, x, top, w, h){ imgs.push(im); cur.push(`q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${x.toFixed(2)} ${fy(top + h)} cm /Im${imgs.length} Do Q`); },
     // the file, with "page n of N" and footer on each page
-    bytes(footer){
+    bytes(footer, title = ''){
       const objs = [], add = s => objs.push(s);
       const font1 = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
       const font2 = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
@@ -3193,11 +3193,11 @@ function PdfDoc(){
         return add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${PDF_W} ${PDF_H}] /Contents ${cs} 0 R /Resources << /Font << /F1 ${font1} 0 R /F2 ${font2} 0 R >> /XObject << ${imIds.map((id, k) => `/Im${k + 1} ${id} 0 R`).join(' ')} >> >> >>`);
       });
       add(`<< /Type /Pages /Kids [${kids.map(k => k + ' 0 R').join(' ')}] /Count ${kids.length} >>`);
-      const cat = add(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`);
+      const cat = add(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`), info = add(`<< /Title ${pdfStr(pdfText(title))} /Producer (Rugby Team Picker) >>`);
       let out = '%PDF-1.4\n%\xE2\xE3\xCF\xD3\n'; const offs = [];
       objs.forEach((o, i) => { offs.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
       const xref = out.length;
-      out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offs.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size ${objs.length + 1} /Root ${cat} 0 R >>\nstartxref\n${xref}\n%%EOF`;
+      out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offs.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size ${objs.length + 1} /Root ${cat} 0 R /Info ${info} 0 R >>\nstartxref\n${xref}\n%%EOF`;
       const b = new Uint8Array(out.length); for(let i = 0; i < out.length; i++) b[i] = out.charCodeAt(i) & 255; return b;
     }
   };
@@ -3260,21 +3260,42 @@ async function drlPdf(x, ex = []){
     }
   }
   const when = new Date().toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric'});
-  return doc.bytes(`${x.name} · Rugby Team Picker · ${when}`);
+  return doc.bytes(`${x.name} · Rugby Team Picker · ${when}`, x.name);
 }
-// make the PDF and hand it over: the phone's share sheet (Save to Files, Print, Mail…) or, where there isn't one, a download
+// make the PDF and hand it over. On a phone: the share sheet (Save to Files, Print, Mail…). On a computer: it opens in
+// a new tab to read, with Download (named after the drill) and Share where the browser has it. In the phone app (no
+// share sheet for files yet) or when the tab is blocked: a download.
+const phoneLike = () => matchMedia('(pointer: coarse)').matches;
 async function shareDrlPdf(x, ex, btn){
+  const name = (x.name || 'drill').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() + '.pdf';
+  // the tab opens now, while the tap still counts, or the browser blocks it; the PDF goes in when it's made
+  const tab = !INFRAME && !window.RTP_APP && !phoneLike() ? window.open('', '_blank') : null;
+  if(tab) tab.document.write(`<!doctype html><title>${esc(x.name)}</title><body style="margin:0;font:16px system-ui,sans-serif;background:#0E1712;color:#fff;display:grid;place-items:center;height:100vh">Making the PDF…</body>`);
   if(btn){ btn.disabled = true; btn.textContent = 'Making the PDF…'; }
   try {
-    const bytes = await drlPdf(x, ex), name = (x.name || 'drill').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() + '.pdf';
-    const file = new File([bytes], name, {type: 'application/pdf'});
+    const file = new File([await drlPdf(x, ex)], name, {type: 'application/pdf'}), url = URL.createObjectURL(file);
+    if(tab && !tab.closed){
+      const d = tab.document; d.open();
+      d.write(`<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>${esc(x.name)}</title><style>
+        body{margin:0;height:100vh;display:flex;flex-direction:column;font:15px system-ui,sans-serif;background:#0E1712}
+        .bar{display:flex;gap:10px;align-items:center;padding:10px 14px;color:#fff}.bar b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+        .bar a,.bar button{font:inherit;font-weight:600;padding:8px 16px;border-radius:8px;border:0;background:#2E7A3C;color:#fff;text-decoration:none;cursor:pointer}
+        iframe{flex:1;border:0;background:#fff}</style></head><body>
+        <div class="bar"><b>${esc(x.name)}</b><a id="dl" download="${esc(name)}" href="${url}">Download</a><button id="sh" hidden>Share</button></div>
+        <iframe src="${url}" title="${esc(x.name)}"></iframe></body></html>`);
+      d.close();
+      const sh = d.getElementById('sh'), nav = tab.navigator;
+      if(nav.canShare && nav.canShare({files: [file]})){ sh.hidden = false;
+        sh.addEventListener('click', () => nav.share({files: [file], title: x.name}).catch(() => {})); }
+      return;
+    }
     if(!INFRAME && navigator.canShare && navigator.canShare({files: [file]})){
       try { await navigator.share({files: [file], title: x.name}); } catch(e){ if(e.name !== 'AbortError') throw e; }
     } else {
-      const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 60000); toast('PDF saved');
+      const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000); toast('PDF saved');
     }
-  } catch(e){ console.error(e); toast('Could not make the PDF'); }
+  } catch(e){ console.error(e); toast('Could not make the PDF'); if(tab) tab.close(); }
   finally { if(btn){ btn.disabled = false; btn.textContent = 'PDF'; } }
 }
 /* The drill editor: name, classification, usual time, series (and where in it), age groups, notes, and its animations,
@@ -7005,7 +7026,7 @@ function showHats(){
     ${canHelp() ?'<button class="btn ghost wide" id="hatHelp">Help for coaches and admins</button>' : ''}
     <p class="hint">A code can join you to a team or club, make you a coach or admin, or link your child: it does whatever it was made for.</p>
     <p class="hint">Each role has its own tabs. Coaches, team admins, club admins, players and parents each see only their own tools.</p>
-    <p class="hint" style="text-align:center">Version 29 Nov 2026, 12:51</p>`,
+    <p class="hint" style="text-align:center">Version 29 Nov 2026, 13:53</p>`,
     el => {
       $$('[data-hat]', el).forEach(b => b.addEventListener('click', () => { const [kind, id] = b.dataset.hat.split('|'); setHat(hs.find(x => x.kind === kind && x.id === id)); }));
       $('#hatJoin', el).addEventListener('click', () => { closeSheet(); showGate(true); });
@@ -7837,7 +7858,7 @@ async function sendSupport(place, topic, msg, email){
   const id = now + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(36).padStart(2, '0')).join('');
   await fb('POST', ':commit', {writes: [{update: {name: DOCNAME('support/' + id), fields: {kind: sv(place.kind), club: sv(place.club), group: sv(place.group),
     name: sv(place.name), who: sv(place.who), topic: sv(topic), msg: sv(msg), email: sv(email), by: sv(uid), at: {integerValue: String(now)}, status: sv('new'),
-    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('29 Nov 2026, 12:51'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
+    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('29 Nov 2026, 13:53'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
     currentDocument: {exists: false}}]});
 }
 // this phone's requests and their answers, newest first
