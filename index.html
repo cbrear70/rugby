@@ -453,6 +453,8 @@ body.romove #edPlayers, body.romove #edBanner, body.romove #edPasses, body.romov
 .pitch .qdtrail{fill:none;stroke:var(--accent);stroke-width:.7;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:1.6 1;pointer-events:none}
 .pitch .qdtrail.other{opacity:.55}
 .pitch .qdend{fill:var(--accent);stroke:#1A1405;stroke-width:.25;pointer-events:none}
+.pitch .rdold{fill:none;stroke:#fff;stroke-width:.5;opacity:.35;stroke-dasharray:.6 .8;stroke-linecap:round;pointer-events:none}
+.pitch .rdpt{fill:none;stroke:var(--accent);stroke-width:.45;pointer-events:none}
 .pitch .qdord{pointer-events:none}
 body.qd #edPlayers, body.qd #showChip, body.qd #edPasses, body.qd #edHint, body.qd #edBanner, body.qd #tPrev, body.qd #tNext, body.qd #tCount{display:none!important}
 body.romove #edQuick, body.romove #qdBar, body.romove #qdTray{display:none!important}
@@ -2429,6 +2431,66 @@ function drawRun(m, id, pts, wait, v){
   ic.keys = keys; delete ic.breaks;
   return {frames: n, metres: total};
 }
+// The nearest point on a player's path to (x, y), as a fractional frame f and the point itself; null if they never move
+function nearestOnPath(m, id, x, y){
+  const F = framesOf(m); let best = null;
+  for(let k = 0; k < F - 1; k++){
+    const A = iconPos(m, id, k), B = iconPos(m, id, k + 1), dx = B[0]-A[0], dy = B[1]-A[1], l2 = dx*dx + dy*dy; if(l2 < .0025) continue;
+    const t = clamp(((x-A[0])*dx + (y-A[1])*dy) / l2, 0, 1), P = [A[0]+dx*t, A[1]+dy*t], d = Math.hypot(P[0]-x, P[1]-y);
+    if(!best || d < best.d) best = {f: k + t, p: P, d};
+  }
+  return best;
+}
+// Redraw from a point: the player follows their path exactly as before up to fractional frame f, then runs along pts
+// (pts[0] is where the finger started; the new line starts from the path itself). The new stretch keeps the speed the
+// player had at that point, so its time comes from its length. If the line finishes back on the same run's path
+// (within REJOIN metres) only that stretch is rerouted and they carry on along the old path from there. Otherwise the
+// rest of the run is replaced. Either way later runs keep their shape and the pause before them: they move in time to
+// fit, and (when the rest is replaced) across to start where the new line ends. Returns {frames, metres, rejoined}
+// or null if pts isn't a line.
+const REJOIN = 2.5;
+function redrawFrom(m, id, f, pts){
+  const ic = m.icons[id], L = lastOf(m), runs = runsOf(ic, L); if(!ic || !runs.length) return null;
+  const r = runs.find(r => f >= r.s - .01 && f <= r.e + .01) || runs.find(r => r.s >= f) || runs[runs.length-1];
+  const fs = clamp(Math.round(f), r.s, r.e), at = posAt(ic, fs), A = [r1(at[0]), r1(at[1])];
+  const step = fs < r.e ? Math.hypot(...[0, 1].map(i => posAt(ic, fs+1)[i] - at[i])) : Math.hypot(...[0, 1].map(i => at[i] - posAt(ic, fs-1)[i]));
+  const v = Math.max(SPEEDS[1][1], step || 0);
+  const G = [A];
+  for(const p of pts.slice(1)){ const q = [r1(clamp(p[0], -3, 73)), r1(clamp(p[1], -3, 123))]; if(!samePt(G[G.length-1], q)) G.push(q); }
+  if(G.length < 2) return null;
+  // does it finish back on this run's path, after the start point?
+  const E = G[G.length-1]; let join = null;
+  for(let k = fs; k < r.e; k++){
+    const P = posAt(ic, k), Q = posAt(ic, k+1), dx = Q[0]-P[0], dy = Q[1]-P[1], l2 = dx*dx + dy*dy; if(l2 < .0025) continue;
+    const t = clamp(((E[0]-P[0])*dx + (E[1]-P[1])*dy) / l2, 0, 1), d = Math.hypot(P[0]+dx*t-E[0], P[1]+dy*t-E[1]);
+    if(d <= REJOIN && (!join || d < join.d)) join = {g: k + t, d};
+  }
+  const gR = join ? clamp(Math.round(join.g), fs + 1, r.e) : null;
+  if(join && gR > fs){ const B = posAt(ic, gR); G[G.length-1] = [r1(B[0]), r1(B[1])]; }
+  else { const c = nearestCone(m, E); if(c) G[G.length-1] = [c.x, c.y]; }
+  const cum = [0]; for(let i = 1; i < G.length; i++) cum.push(cum[i-1] + Math.hypot(G[i][0]-G[i-1][0], G[i][1]-G[i-1][1]));
+  const total = cum[cum.length-1]; if(total < 1) return null;
+  const rejoined = !!(join && gR > fs), cut = rejoined ? gR : r.e;   // the old path from `cut` on is kept (moved in time)
+  const tail = keyList(ic).filter(k => k > cut).reduce((n, k) => Math.max(n, k), cut) - cut;
+  const n = clamp(Math.round(total / v), 1, Math.max(1, FRAMES_MAX - 1 - fs - (rejoined ? tail : 0))), en = fs + n, delta = en - cut;
+  const B0 = posAt(ic, cut), D = rejoined ? [0, 0] : [G[G.length-1][0] - B0[0], G[G.length-1][1] - B0[1]];
+  const keys = {};
+  for(const k of keyList(ic)){ const p = ic.keys[k];
+    if(k <= fs) keys[k] = p;
+    else if(k > cut) keys[k + delta] = [r1(clamp(p[0] + D[0], -3, 73)), r1(clamp(p[1] + D[1], -3, 123))]; }
+  keys[fs] = A;
+  let prev = fs;
+  for(let i = 1; i < G.length - 1; i++){ const k = fs + Math.round(cum[i] / total * n); if(k > prev && k < en){ keys[k] = G[i]; prev = k; } }
+  keys[en] = G[G.length-1];
+  if(ic.breaks){ ic.breaks = ic.breaks.filter(b => b <= fs || b >= cut).map(b => b >= cut ? b + delta : b); if(!ic.breaks.length) delete ic.breaks; }
+  // fit the drill to it: longer if it needs more frames (up to the most a drill can have), with a still key at the end
+  const top = Math.max(...Object.keys(keys).map(Number)), maxL = FRAMES_MAX - 1;
+  if(top > maxL){ ic.keys = keys; const p = posAt(ic, maxL); for(const k of Object.keys(keys).map(Number)) if(k > maxL) delete keys[k]; keys[maxL] = [r1(p[0]), r1(p[1])]; }
+  ic.keys = keys;
+  if(Math.min(top, maxL) > lastOf(m)) setFrames(m, Math.min(FRAMES_MAX, Math.ceil((Math.min(top, maxL) + 1) / 5) * 5));
+  const L2 = lastOf(m), ks = keyList(ic), lk = ks[ks.length-1]; if(lk < L2) ic.keys[L2] = [...ic.keys[lk]];
+  return {frames: n, metres: total, rejoined};
+}
 // Set the drill's length to what's in it: the last run or catch, a short beat after it, to the next 5 frames.
 function fitFrames(m){
   let end = 0; const cs = carries(m), loose = cs.some(c => c.p === '');
@@ -3274,8 +3336,57 @@ function tripLabel(){
   b.setAttribute('aria-label', on ? 'Back to ' + to : 'Back to moves');
 }
 
+/* ---------- Redraw from a point ----------
+   Press on a player's path and draw: the run is redrawn from that point (see redrawFrom). On in Quick draw's Runs
+   step for every shirt, and in Fine-tune for the selected player once "Redraw part" is on in the banner (there the
+   path is covered in frame dots, which drag as before while it's off). ME.rd = {id, f, start, trail} while drawing. */
+const rdArmed = () => !roMove() && (qdOn() ? ME.qd.step === 'trace' : !!ME.editing && ME.editing !== 'ball' && ME.rdMode === ME.editing);
+// what a touch at x, y lands on when redraw is armed: undefined = not armed (normal picking), null = not a path
+function rdPick(x, y){
+  if(!rdArmed()) return undefined;
+  const m = curMove(), f = ME.frame, lim = Math.max(1.6, 14 / moveCtl.scale);
+  const ids = qdOn() ? iconIds(m).filter(i => i !== 'ball') : [ME.editing];
+  // shirts, cones and the end rings keep their own touches
+  if(iconIds(m).some(i => { const p = iconPos(m, i, f); return Math.hypot(p[0]-x, p[1]-y) < 1.8; })) return null;
+  if((m.cones || []).some(c => Math.hypot(c.x-x, c.y-y) < 1.2)) return null;
+  if(qdOn() && ids.some(i => { const p = iconPos(m, i, lastOf(m)); return Math.hypot(p[0]-x, p[1]-y) < 1.4; })) return null;
+  let best = null;
+  for(const id of ids){ if(!runsOf(m.icons[id], lastOf(m)).length) continue; const h = nearestOnPath(m, id, x, y); if(h && h.d <= lim && (!best || h.d < best.h.d)) best = {id, h}; }
+  return best ? {id: `rd:${best.id}:${best.h.f.toFixed(2)}`, x: best.h.p[0], y: best.h.p[1]} : null;
+}
+function rdStart(hid){
+  const [, id, f] = hid.split(':'), m = curMove(), p = posAt(m.icons[id], +f);
+  if(qdOn()){ qdSnap(); ME.qd.sel.clear(); } else ME.rdUndo = {id: m.id, json: JSON.stringify(m)};
+  ME.rd = {id, f: +f, start: [...p], trail: [[...p]]}; renderMoveLayer();
+}
+function rdEnd(){
+  const m = curMove(), rd = ME.rd; ME.rd = null; if(!rd) return;
+  if(trailLength(rd.trail) < 1.5){ renderMoveLayer(); return toast('Draw a longer line from the point on the run'); }
+  const res = redrawFrom(m, rd.id, rd.f, simplifyTrail(rd.trail));
+  if(!res){ renderMoveLayer(); return toast('Draw a longer line from the point on the run'); }
+  const msg = `#${rd.id}: ${res.rejoined ? 'rerouted' : 'redrawn from there'}, ${Math.round(res.metres)} m in ${qdSecs(res.frames)}`;
+  if(qdOn()){ fitFrames(m); qdChanged(); }
+  else { save(); if(ME.frame > lastOf(m)) ME.frame = lastOf(m); renderBanner(); renderMoveLayer(); updateTransport(); }
+  toast(msg);
+}
+// undo the last Fine-tune redraw (Quick draw has its own Undo)
+function rdUndo(){
+  const m = curMove(), u = ME.rdUndo; ME.rdUndo = null; if(!u || !m || u.id !== m.id) return;
+  const o = JSON.parse(u.json); for(const k of Object.keys(m)) delete m[k]; Object.assign(m, o);
+  save(); if(ME.frame > lastOf(m)) ME.frame = lastOf(m); renderBanner(); renderMoveLayer(); updateTransport(); toast('Redraw undone');
+}
+// the point being drawn from, the new line, and the old path it replaces (faded)
+function rdOverlay(m){
+  const rd = ME.rd; if(!rd) return '';
+  const F = framesOf(m), from = Math.floor(rd.f), old = [rd.start].concat([...Array(Math.max(0, F - 1 - from))].map((_, i) => iconPos(m, rd.id, from + 1 + i)));
+  const line = P => P.map(p => p[0].toFixed(2) + ',' + p[1].toFixed(2)).join(' '), e = rd.trail[rd.trail.length-1];
+  return `<polyline class="rdold" points="${line(old)}"/>` + (rd.trail.length > 1 ? `<polyline class="qdtrail" points="${line(rd.trail)}"/><circle class="qdend" cx="${e[0].toFixed(2)}" cy="${e[1].toFixed(2)}" r=".9"/>` : '')
+    + `<circle class="rdpt" cx="${rd.start[0].toFixed(2)}" cy="${rd.start[1].toFixed(2)}" r="1.1"/>`;
+}
+
 const moveCtl = PitchCtl($('#movePitch'), {
   pick: (x,y) => {
+    const rd = rdPick(x, y); if(rd !== undefined) return rd;
     if(!ME.editing || roMove()) return null;
     const m = curMove(), ic = m && m.icons[ME.editing]; if(!ic) return null;
     let best = null, bd = 1e9;
@@ -3289,6 +3400,7 @@ const moveCtl = PitchCtl($('#movePitch'), {
   tapEmpty: (x, y) => qdOn() && qdTapEmpty(x, y),
   tap: id => {
     if(roMove()) return;
+    if(id.startsWith('rd:')) return toast('Press on the line and draw the new route from there');
     if(qdOn()) return qdTap(id);
     if(id.startsWith('c:')) return showCone(id.slice(2));
     if(id.startsWith('start:') || id.startsWith('end:')) return startPathEdit(id.split(':')[1]);
@@ -3296,7 +3408,7 @@ const moveCtl = PitchCtl($('#movePitch'), {
     startPathEdit(id.slice(2)); // select the player and show their path
   },
   doubleTap: id => {
-    if(roMove()) return;
+    if(roMove() || id.startsWith('rd:')) return;
     if(id.startsWith('c:')) return showCone(id.slice(2));
     if(id.startsWith('start:') || id.startsWith('end:')) return showMoveIcon(id.split(':')[1]);
     if(id.startsWith('dot:')){ const k = +id.slice(4); if(removeKey(curMove(), ME.editing, k)){ save(); renderMoveLayer(); toast('Frame '+(k+1)+' set back to straight line'); } return; }
@@ -3305,12 +3417,15 @@ const moveCtl = PitchCtl($('#movePitch'), {
   dragStart: id => {
     if(roMove()) return;
     if(ME.playing) stopPlay();
+    if(id.startsWith('rd:')) return rdStart(id);
+    if(ME.rdUndo && !qdOn()){ ME.rdUndo = null; renderBanner(); }   // another change: Undo redraw would lose it
     if(qdOn() && qdDragStart(id)) return;
     const m = curMove(), f = Math.round(ME.frame);
     if(id==='i:ball' && m && !ballFree(m,f)){ const c = carrierAt(m,f); toast(c ? `#${c} has the ball at frame ${f+1}. Drag #${c} instead.` : `The ball is being passed at frame ${f+1}`); }
   },
   drag: (id, x, y) => {
     const m = curMove(); if(!m || roMove()) return;
+    if(id.startsWith('rd:')){ const t = ME.rd && ME.rd.trail; if(t){ const p = t[t.length-1]; if(Math.hypot(x - p[0], y - p[1]) >= 0.5){ t.push([x, y]); renderMoveLayer(); } } return; }
     if(qdOn() && qdDrag(id, x, y)) return;
     if(id.startsWith('start:') || id.startsWith('end:')){ moveEnd(m, id, x, y); save(); renderMoveLayer(); return; }
     if(id.startsWith('c:')){ dragCone(m, id.slice(2), x, y); save(); renderMoveLayer(); return; }
@@ -3318,8 +3433,9 @@ const moveCtl = PitchCtl($('#movePitch'), {
     else { const f = Math.round(ME.frame); ME.frame = f; if(!setKey(m, id.slice(2), f, x, y)) return; }
     save(); renderMoveLayer(); updateTransport();
   },
-  dragEnd: id => {
+  dragEnd: (id, e) => {
     const m = curMove(); if(!m || roMove()) return;
+    if(id.startsWith('rd:')){ if(e) return rdEnd(); ME.rd = null; return renderMoveLayer(); }   // no event: cancelled (a second finger, or the touch lost)
     if(qdOn() && qdDragEnd(id)) return;
     if(!(m.cones || []).length) return;
     const c = id.startsWith('start:') || id.startsWith('end:') ? snapEnd(m, id)
@@ -3527,7 +3643,7 @@ function renderQd(){
     const pace = has ? paceOf(m, one, q.pace) : q.pace, wait = has ? moveWindow(one, L).s : q.wait;
     hint = !shirts.length ? 'No players yet: go back to step 1.'
       : sel.length ? `<b>${sel.length > 3 ? sel.length + ' shirts' : qdNames(sel)}</b>: draw from ${sel.length > 1 ? 'one of them' : 'the shirt'}, or tap where ${sel.length > 1 ? 'they run' : 'it runs'} to`
-      : 'Draw a run from each shirt with a finger. Tap shirts first to move several at once.';
+      : 'Draw a run from each shirt with a finger. To change part of a run, draw from a point on its line.';
     if(shirts.length) chips = chip('pace', SPEEDS[pace][0]) + `<span class="qdwait">${chip('w-', '−')}${has ? 'Starts after' : 'Wait'} ${qdSecs(wait)}${chip('w+', '+')}</span>`
       + (sel.length ? (sel.some(s => runsOf(m.icons[s], L).length) ? chip('clear', 'Clear run') : '') + chip('desel', 'Deselect') : chip('next', 'Next: ball ›', ' on'));
   } else {
@@ -3593,9 +3709,14 @@ function renderBanner(){
   const b = $('#edBanner'); b.hidden = !ME.editing;
   if(ME.editing){ const m = curMove(), id = ME.editing, nm = id==='ball' ? 'the ball' : '#'+id;
     const runs = id === 'ball' ? [] : runsOf(m.icons[id], lastOf(m)), sel = runSelOf(m, id);
-    $('#edBannerText').innerHTML = `<b>${nm}</b> · drag frame dots to reshape${id==='ball' ? '' : '; double-tap the shirt for runs and timing'}.`
+    const rdOn = ME.rdMode === id, undo = ME.rdUndo && ME.rdUndo.id === m.id;
+    $('#edBannerText').innerHTML = (rdOn ? `<b>${nm}</b> · press on the path and draw the new route. Finish back on the path to change just that bit.`
+        : `<b>${nm}</b> · drag frame dots to reshape${id==='ball' ? '' : '; double-tap the shirt for runs and timing'}.`)
+      + (id !== 'ball' && runs.length ? `<span class="banner-runs"><button class="chip${rdOn?' on':''}" data-rdmode>✎ Redraw part</button>${undo ? '<button class="chip" data-rdundo>Undo redraw</button>' : ''}</span>` : '')
       + (runs.length > 1 ? `<span class="banner-runs"><button class="chip${sel==null?' on':''}" data-rsel="-1">All</button>${runs.map((r, i) => `<button class="chip${sel===i?' on':''}" data-rsel="${i}">Run ${i+1}</button>`).join('')}</span>` : '');
     $$('[data-rsel]', b).forEach(c => c.addEventListener('click', () => { const i = +c.dataset.rsel; ME.runSel = i < 0 ? null : {id, i}; renderBanner(); renderMoveLayer(); }));
+    $$('[data-rdmode]', b).forEach(c => c.addEventListener('click', () => { ME.rdMode = ME.rdMode === id ? null : id; renderBanner(); renderMoveLayer(); }));
+    $$('[data-rdundo]', b).forEach(c => c.addEventListener('click', rdUndo));
   }
 }
 function renderMoveLayer(){
@@ -3608,7 +3729,8 @@ function renderMoveLayer(){
     const hideTok = !isEd && !qd && isHidden('shirts', key), hidePath = !isEd && !qd && (S.ui.paths===false || hideTok || isHidden('paths', key)); // Quick draw shows everything
     const pts = [...Array(framesOf(m))].map((_,k)=>iconPos(m,id,k));
     if(!hidePath){
-      paths += `<polyline points="${pts.map(p=>p[0].toFixed(2)+','+p[1].toFixed(2)).join(' ')}" class="path${isEd?' ed':''}${dim?' dim':''}" stroke="${col}" ${id==='ball'?'stroke-dasharray="1 .8"':''}/>`;
+      const cutAt = ME.rd && ME.rd.id === id ? Math.floor(ME.rd.f) : -1;   // being redrawn: the rest shows faded (rdOverlay)
+      paths += `<polyline points="${(cutAt >= 0 ? pts.slice(0, cutAt + 1).concat([ME.rd.start]) : pts).map(p=>p[0].toFixed(2)+','+p[1].toFixed(2)).join(' ')}" class="path${isEd?' ed':''}${dim?' dim':''}" stroke="${col}" ${id==='ball'?'stroke-dasharray="1 .8"':''}/>`;
       if(!isEd && !dim){ const s = pts[0], e = pts[lastOf(m)], grab = id !== 'ball' && !hideTok;
         paths += `<g${grab ? ` data-hit="start:${id}" data-x="${s[0]}" data-y="${s[1]}"` : ''}><circle cx="${s[0]}" cy="${s[1]}" r="1.4" fill="transparent"/><circle cx="${s[0]}" cy="${s[1]}" r=".7" fill="none" stroke="${col}" stroke-width=".3"/></g>`
           + `<g${grab ? ` data-hit="end:${id}" data-x="${e[0]}" data-y="${e[1]}"` : ''}><circle cx="${e[0]}" cy="${e[1]}" r="1.4" fill="transparent"/><circle cx="${e[0]}" cy="${e[1]}" r=".6" fill="${col}" class="pdot"/></g>`; }
@@ -3626,7 +3748,7 @@ function renderMoveLayer(){
     if(isEd) edTok = tok; else if(!hideTok) toks += tok; // ball is last in iconIds, so it draws on top
   }
   const cones = (m.cones || []).map(c => coneSVG(c, !!ME.editing)).join('');
-  moveCtl.layer.innerHTML = paths + toks + edTok + cones + dots + (qd ? qdOverlay(m) : ''); // cones on top (small grab area) so one under a shirt can still be moved
+  moveCtl.layer.innerHTML = paths + toks + edTok + cones + dots + (qd ? qdOverlay(m) : '') + rdOverlay(m); // cones on top (small grab area) so one under a shirt can still be moved
   syncShowChip();
   if(iconIds(m).length) $('#edHint').textContent = ME.editing ? 'Tap another shirt to switch, Done to finish' : `Tap a shirt for its path · double-tap to edit · ${framesOf(m)} frames`;
 }
@@ -6623,7 +6745,7 @@ function showHats(){
     ${canHelp() ?'<button class="btn ghost wide" id="hatHelp">Help for coaches and admins</button>' : ''}
     <p class="hint">A code can join you to a team or club, make you a coach or admin, or link your child: it does whatever it was made for.</p>
     <p class="hint">Each role has its own tabs. Coaches, team admins, club admins, players and parents each see only their own tools.</p>
-    <p class="hint" style="text-align:center">Version 29 Nov 2026, 12:17</p>`,
+    <p class="hint" style="text-align:center">Version 29 Nov 2026, 12:26</p>`,
     el => {
       $$('[data-hat]', el).forEach(b => b.addEventListener('click', () => { const [kind, id] = b.dataset.hat.split('|'); setHat(hs.find(x => x.kind === kind && x.id === id)); }));
       $('#hatJoin', el).addEventListener('click', () => { closeSheet(); showGate(true); });
@@ -7455,7 +7577,7 @@ async function sendSupport(place, topic, msg, email){
   const id = now + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(36).padStart(2, '0')).join('');
   await fb('POST', ':commit', {writes: [{update: {name: DOCNAME('support/' + id), fields: {kind: sv(place.kind), club: sv(place.club), group: sv(place.group),
     name: sv(place.name), who: sv(place.who), topic: sv(topic), msg: sv(msg), email: sv(email), by: sv(uid), at: {integerValue: String(now)}, status: sv('new'),
-    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('29 Nov 2026, 12:17'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
+    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('29 Nov 2026, 12:26'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
     currentDocument: {exists: false}}]});
 }
 // this phone's requests and their answers, newest first
