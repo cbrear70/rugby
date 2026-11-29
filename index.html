@@ -618,7 +618,7 @@ body.romove #edQuick, body.romove #qdBar, body.romove #qdTray{display:none!impor
           <button class="chip" id="edState" hidden>Draft</button>
           <button class="chip" id="edFit">Whole pitch</button>
           <span class="spacer"></span>
-          <span class="hint" id="edHint">Drag at frame 1 = start, the last frame = finish</span>
+          <span class="hint" id="edHint">Drag a shirt to move it from this frame on; its later runs come too</span>
         </div>
         <div class="pitch-wrap">
           <svg class="pitch" id="movePitch" preserveAspectRatio="xMidYMid meet" aria-label="Move editor pitch"></svg>
@@ -2130,6 +2130,20 @@ function setIconColour(m, id, c){ m.icons[id].color = c; }
 // shirt id (or the ball) at x, y on frame k, which becomes a keyframe; false for the ball while someone holds it
 function setKey(m, id, k, x, y){ if(id === 'ball' && !ballFree(m, k)) return false; m.icons[id].keys[k] = [x, y]; return true; }
 // take out keyframe k (never the first or last), so that stretch is a straight line again; false if there's none there
+// Move a player to x, y at frame f and take the rest of their movement with them: their later runs keep their shape
+// and timing, starting from the new spot. If they're standing still at f, the whole wait moves (so the run before
+// now ends at the new spot); if they're running, the run bends to reach the new spot there. Earlier frames are kept.
+// base: their keys as they were when the drag began (the drag works from that, so it doesn't drift).
+// first: they don't move yet, so this makes their first run: from where they stand to x, y by frame f, staying there after.
+function shiftFrom(m, id, f, x, y, base, first){
+  const ic = m.icons[id], keys = JSON.parse(JSON.stringify(base || ic.keys)), tmp = {keys}, at = posAt(tmp, f);
+  if(first && f > 0){ for(const k of Object.keys(keys)) if(+k > f) delete keys[k]; keys[f] = [r1(x), r1(y)]; keys[lastOf(m)] = [r1(x), r1(y)]; ic.keys = keys; return; }
+  let a = f; while(a > 0 && samePt(posAt(tmp, a - 1), at)) a--;
+  keys[a] = [...posAt(tmp, a)];
+  const dx = x - at[0], dy = y - at[1];
+  for(const k of Object.keys(keys)) if(+k >= a) keys[k] = [r1(clamp(keys[k][0] + dx, -2, 72)), r1(clamp(keys[k][1] + dy, -2, 122))];
+  ic.keys = keys;
+}
 function removeKey(m, id, k){ const ic = m.icons[id]; if(k === 0 || k === lastOf(m) || !ic.keys[k]) return false; delete ic.keys[k]; return true; }
 // Take the bends out of a player's runs: each keeps its start and end (where and when), so pauses, run lengths and the
 // other runs don't change. sel = one run's index, or null for every run. Returns how many runs they have.
@@ -3789,6 +3803,9 @@ const moveCtl = PitchCtl($('#movePitch'), {
     if(ME.rdUndo && !qdOn()){ ME.rdUndo = null; renderBanner(); }   // another change: Undo redraw would lose it
     if(qdOn() && qdDragStart(id)) return;
     const m = curMove(), f = Math.round(ME.frame);
+    // a player's shirt: they move from this frame on, taking their later runs with them (worked from the keys at the start).
+    // A player who doesn't move yet: dragging them on a later frame makes their first run, and they stay there after.
+    ME.shiftDrag = id.startsWith('i:') && id !== 'i:ball' && m && m.icons[id.slice(2)] ? {id: id.slice(2), f, first: moveWindow(m.icons[id.slice(2)], lastOf(m)).still, base: JSON.parse(JSON.stringify(m.icons[id.slice(2)].keys))} : null;
     if(id==='i:ball' && m && !ballFree(m,f)){ const c = carrierAt(m,f); toast(c ? `#${c} has the ball at frame ${f+1}. Drag #${c} instead.` : `The ball is being passed at frame ${f+1}`); }
   },
   drag: (id, x, y) => {
@@ -3798,6 +3815,7 @@ const moveCtl = PitchCtl($('#movePitch'), {
     if(id.startsWith('start:') || id.startsWith('end:')){ moveEnd(m, id, x, y); save(); renderMoveLayer(); return; }
     if(id.startsWith('c:')){ dragCone(m, id.slice(2), x, y); save(); renderMoveLayer(); return; }
     if(id.startsWith('dot:')){ const k = +id.slice(4); setKey(m, ME.editing, k, x, y); ME.frame = k; }
+    else if(ME.shiftDrag && 'i:' + ME.shiftDrag.id === id){ const sd = ME.shiftDrag; ME.frame = sd.f; shiftFrom(m, sd.id, sd.f, x, y, sd.base, sd.first); }
     else { const f = Math.round(ME.frame); ME.frame = f; if(!setKey(m, id.slice(2), f, x, y)) return; }
     save(); renderMoveLayer(); updateTransport();
   },
@@ -3805,7 +3823,13 @@ const moveCtl = PitchCtl($('#movePitch'), {
     const m = curMove(); if(!m || roMove()) return;
     if(id.startsWith('rd:')){ if(e) return rdEnd(); ME.rd = null; return renderMoveLayer(); }   // no event: cancelled (a second finger, or the touch lost)
     if(qdOn() && qdDragEnd(id)) return;
+    const sd = ME.shiftDrag; ME.shiftDrag = null;
     if(!(m.cones || []).length) return;
+    if(sd && 'i:' + sd.id === id){   // released near a cone: snap there, later runs still coming along
+      const c = nearestCone(m, posAt(m.icons[sd.id], sd.f)); if(!c) return;
+      shiftFrom(m, sd.id, sd.f, c.x, c.y, sd.base, sd.first); save(); renderMoveLayer();
+      return toast('Snapped to the ' + (CONES.find(x => x[0] === c.c) || CONES[0])[2].toLowerCase() + ' cone');
+    }
     const c = id.startsWith('start:') || id.startsWith('end:') ? snapEnd(m, id)
       : id.startsWith('dot:') ? snapKey(m, ME.editing, +id.slice(4)) : id.startsWith('i:') ? snapKey(m, id.slice(2), Math.round(ME.frame)) : null;
     if(c){ save(); renderMoveLayer(); toast('Snapped to the ' + (CONES.find(x => x[0] === c.c) || CONES[0])[2].toLowerCase() + ' cone'); }
@@ -4068,7 +4092,7 @@ function renderEditor(){
   st.textContent = curated() ? (!m.draft ? 'Make my copy' : !m.prop ? 'Draft · propose' : m.prop.status === 'returned' ? 'Sent back' : propChanged(m) ? 'Send changes' : 'Waiting') : m.draft ? 'Draft · share' : 'Shared';
   st.classList.toggle('on', !!m.draft);
   const ids = iconIds(m);
-  $('#edHint').textContent = ids.length ? `Drag at frame 1 = start, frame ${framesOf(m)} = finish` : 'Tap Players to add shirts and the ball';
+  $('#edHint').textContent = ids.length ? 'Drag a shirt to move it from this frame on; its later runs come too' : 'Tap Players to add shirts and the ball';
   renderBanner(); renderMoveLayer(); updateTransport();
 }
 // The run picked for editing (ME.runSel = {id, i}); null = all of the player's movement
@@ -4271,7 +4295,7 @@ function showMoveIcon(id){
     ${ball ? '<div class="field" id="chainBox"></div>' : m.icons.ball ? `<div class="field"><div class="field-label">Ball</div>${carrierAt(m,f)===id ? `<p class="hint">Has the ball at frame ${f+1}.</p>` : `<button class="btn ghost" id="miGive">Ball to #${id} from frame ${f+1}</button>`}${passSelect()}</div>` : ''}
     <div class="row-btns"><button class="btn" id="miPath">Edit path</button><button class="btn ghost" id="miStraight"${custom.length?'':' disabled'}>Straighten</button></div>
     <div class="row-btns"><button class="btn danger" id="miRemove">Remove from drill</button><button class="btn ghost" data-close>Close</button></div>
-    <p class="hint">You are on frame ${f+1}. ${ball && !ballFree(m,f) ? `The ball is ${carrierAt(m,f) ? 'with #'+carrierAt(m,f) : 'being passed'} at this frame, so it follows the players.` : `Dragging this ${ball?'ball':'shirt'} now sets its position for frame ${f+1}.`} Tap a shirt on the pitch to see its path and frame dots; double-tap it for this panel.</p>`,
+    <p class="hint">You are on frame ${f+1}. ${ball && !ballFree(m,f) ? `The ball is ${carrierAt(m,f) ? 'with #'+carrierAt(m,f) : 'being passed'} at this frame, so it follows the players.` : ball ? `Dragging the ball now sets its position for frame ${f+1}.` : `Dragging this shirt now moves #${id} from frame ${f+1} on: later runs come with them, keeping their shape.`} Tap a shirt on the pitch to see its path and frame dots; double-tap it for this panel.</p>`,
     el => {
       if(!ball) wireSwatches(el, c => { setIconColour(m, id, c); save(); renderMoveLayer(); });
       wirePassSelect(el);
@@ -7113,7 +7137,7 @@ function showHats(){
     ${canHelp() ?'<button class="btn ghost wide" id="hatHelp">Help for coaches and admins</button>' : ''}
     <p class="hint">A code can join you to a team or club, make you a coach or admin, or link your child: it does whatever it was made for.</p>
     <p class="hint">Each role has its own tabs. Coaches, team admins, club admins, players and parents each see only their own tools.</p>
-    <p class="hint" style="text-align:center">Version 29 Nov 2026, 15:12</p>`,
+    <p class="hint" style="text-align:center">Version 29 Nov 2026, 15:58</p>`,
     el => {
       $$('[data-hat]', el).forEach(b => b.addEventListener('click', () => { const [kind, id] = b.dataset.hat.split('|'); setHat(hs.find(x => x.kind === kind && x.id === id)); }));
       $('#hatJoin', el).addEventListener('click', () => { closeSheet(); showGate(true); });
@@ -7945,7 +7969,7 @@ async function sendSupport(place, topic, msg, email){
   const id = now + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(36).padStart(2, '0')).join('');
   await fb('POST', ':commit', {writes: [{update: {name: DOCNAME('support/' + id), fields: {kind: sv(place.kind), club: sv(place.club), group: sv(place.group),
     name: sv(place.name), who: sv(place.who), topic: sv(topic), msg: sv(msg), email: sv(email), by: sv(uid), at: {integerValue: String(now)}, status: sv('new'),
-    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('29 Nov 2026, 15:12'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
+    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('29 Nov 2026, 15:58'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
     currentDocument: {exists: false}}]});
 }
 // this phone's requests and their answers, newest first
