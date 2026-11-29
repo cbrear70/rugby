@@ -3088,20 +3088,22 @@ function drlToTeam(x){
 }
 /* ---------- A DRILL AS A PDF ----------
    The drill sheet as an A4 PDF to print or send: its details and notes, then its animations, pages and links in order.
-   An animation can't move on paper, so it comes as 4 stills across the page, from when the first player sets off and
-   no more than 7 frames apart (so a long one stops before the end; the last still says End only when it is), each showing where everyone is then, the run so far solid and the rest faded. The PDF is
+   An animation can't move on paper, so it comes as stills, 4 to a row: from when the first player sets off, no more
+   than 7 frames apart, 4 to 8 of them (as many as it takes to reach the end, so only a very long one stops before it;
+   the last still says End only when it is), each showing where everyone is then, the run so far solid and the rest faded. The PDF is
    written here (Helvetica, JPEG stills), with nothing to load. */
 const PDF_W = 595.28, PDF_H = 841.89, PDF_M = 42;
-// the frames to show: 4, from where something starts moving, evenly spread up to when the last one arrives but never
-// more than STILL_GAP frames apart. fs.end is the frame where the movement ends.
-const STILL_GAP = 7;
+// the frames to show: from where something starts moving, evenly spread up to when the last one arrives, never more
+// than STILL_GAP frames apart; at least 4 (fewer only if it hasn't the frames) and at most STILL_MAX, which stops a long
+// one before its end. fs.end is the frame where the movement ends.
+const STILL_GAP = 7, STILL_MAX = 8;
 function stillFrames(m){
   const L = lastOf(m); let s = L, e = 0;
   for(const id of iconIds(m)){ const w = moveWindow(m.icons[id], L); if(w.still) continue; s = Math.min(s, w.s); e = Math.max(e, w.e); }
   for(const c of carries(m)){ s = Math.min(s, Math.max(0, c.f - (c.pass || 0))); e = Math.max(e, Math.min(L, c.f)); }
   if(e <= s){ s = 0; e = L; }
-  const step = Math.min(STILL_GAP, (e - s) / 3);
-  return Object.assign([0, 1, 2, 3].map(i => Math.round(s + step * i)).filter((f, i, a) => a.indexOf(f) === i), {end: e});
+  const n = Math.min(STILL_MAX, Math.max(4, Math.ceil((e - s) / STILL_GAP) + 1)), step = Math.min(STILL_GAP, (e - s) / (n - 1));
+  return Object.assign([...Array(n)].map((_, i) => Math.round(s + step * i)).filter((f, i, a) => a.indexOf(f) === i), {end: e});
 }
 // the area every still shows: everything that moves, plus the cones, in the stills' shape (w:h = ar)
 function stillBox(m, ar){
@@ -3236,21 +3238,23 @@ async function drlPdf(x, ex = []){
   for(const q of x.parts || []){
     if(q.a){
       const m = animOf(q.a, ex);
-      doc.room(ch + 70); doc.y += 6;
+      // the heading and all its rows of stills on one page
+      doc.room(m ? Math.ceil(stillFrames(m).length / n) * (ch + 22) + 70 : 30); doc.y += 6;
       if(!m){ doc.para('Animation no longer there', {size: 12, bold: true, color: '.5 .5 .5'}); continue; }
       doc.para('Animation: ' + m.name, {size: 13, bold: true}); doc.y += 2;
       if(m.desc) { doc.para(m.desc, {size: 10}); doc.y += 2; }
       const np = iconIds(m).filter(i => i !== 'ball').length;
       doc.para(`${clsName(catOf(m))} · ${np} player${np === 1 ? '' : 's'}${m.icons.ball ? ' + ball' : ''} · ${secs(framesOf(m))}. Faded lines show each whole run; solid lines show the run so far.`, {size: 8.5, color: '.4 .4 .4'});
-      doc.y += 4; doc.room(ch + 20);
-      const fs = stillFrames(m), box = stillBox(m, 62 / 88), top = doc.y, x0 = PDF_M + (CW - (fs.length * cw + (fs.length - 1) * gap)) / 2;
+      doc.y += 4;
+      const fs = stillFrames(m), box = stillBox(m, 62 / 88), x0 = PDF_M + (CW - (Math.min(n, fs.length) * cw + (Math.min(n, fs.length) - 1) * gap)) / 2;
       for(let k = 0; k < fs.length; k++){
-        const im = await svgJpeg(stillSvg(m, fs[k], box, W, H), W, H), left = x0 + k * (cw + gap);
+        if(k % n === 0){ if(k) doc.y += 6; doc.room(ch + 20); }
+        const top = doc.y - (k % n ? ch + 16 : 0), im = await svgJpeg(stillSvg(m, fs[k], box, W, H), W, H), left = x0 + (k % n) * (cw + gap);
         doc.image(im, left, top, cw, ch); doc.rect(left, top, cw, ch, '.75 .75 .75');
         const cap = `${k + 1}. ${fs[k] === 0 ? 'Start' : fs[k] >= fs.end ? 'End' : 'Frame ' + (fs[k] + 1)}`;
-        doc.y = top + ch + 4; doc.text(cap, left + (cw - textW(cap, 9, true)) / 2, 9, {bold: true});
+        doc.y = top + ch + 4; doc.text(cap, left + (cw - textW(cap, 9, true)) / 2, 9, {bold: true}); doc.y = top + ch + 16;
       }
-      doc.y = top + ch + 20;
+      doc.y += 4;
     } else {
       const r = resOf(q.r, ex);
       doc.room(50); doc.y += 6;
@@ -7029,7 +7033,7 @@ function showHats(){
     ${canHelp() ?'<button class="btn ghost wide" id="hatHelp">Help for coaches and admins</button>' : ''}
     <p class="hint">A code can join you to a team or club, make you a coach or admin, or link your child: it does whatever it was made for.</p>
     <p class="hint">Each role has its own tabs. Coaches, team admins, club admins, players and parents each see only their own tools.</p>
-    <p class="hint" style="text-align:center">Version 29 Nov 2026, 14:00</p>`,
+    <p class="hint" style="text-align:center">Version 29 Nov 2026, 14:03</p>`,
     el => {
       $$('[data-hat]', el).forEach(b => b.addEventListener('click', () => { const [kind, id] = b.dataset.hat.split('|'); setHat(hs.find(x => x.kind === kind && x.id === id)); }));
       $('#hatJoin', el).addEventListener('click', () => { closeSheet(); showGate(true); });
@@ -7861,7 +7865,7 @@ async function sendSupport(place, topic, msg, email){
   const id = now + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(36).padStart(2, '0')).join('');
   await fb('POST', ':commit', {writes: [{update: {name: DOCNAME('support/' + id), fields: {kind: sv(place.kind), club: sv(place.club), group: sv(place.group),
     name: sv(place.name), who: sv(place.who), topic: sv(topic), msg: sv(msg), email: sv(email), by: sv(uid), at: {integerValue: String(now)}, status: sv('new'),
-    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('29 Nov 2026, 14:00'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
+    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('29 Nov 2026, 14:03'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
     currentDocument: {exists: false}}]});
 }
 // this phone's requests and their answers, newest first
