@@ -2266,8 +2266,10 @@ function trimHold(m, ic){
   while(ks.length > 1 && ks[ks.length-1] > L && samePt(ic.keys[ks[ks.length-1]], ic.keys[ks[ks.length-2]])){ delete ic.keys[ks[ks.length-1]]; ks = keyList(ic); }
   const last = ks[ks.length-1]; if(last < L) ic.keys[L] = [...ic.keys[last]];
 }
+// the last keyframe where they're still moving (trailing stand-still keys, like the hold at the drill's end, don't count)
+function lastMoveKey(ic){ const ks = keyList(ic); let j = ks.length - 1; while(j > 0 && samePt(ic.keys[ks[j]], ic.keys[ks[j-1]])) j--; return ks[j]; }
 function shiftAfter(m, id, after, n){
-  const ic = m.icons[id], at = posAt(ic, after), keys = {}, lastKey = Math.max(...keyList(ic));
+  const ic = m.icons[id], at = posAt(ic, after), keys = {}, lastKey = lastMoveKey(ic);
   if(lastKey + n > FRAMES_MAX - 1 && n > 0) return false;
   for(const k of keyList(ic)){ if(k <= after) keys[k] = ic.keys[k]; else if(k + n > after) keys[k + n] = ic.keys[k]; }
   keys[after] = [r1(at[0]), r1(at[1])];
@@ -2280,6 +2282,30 @@ function shiftAfter(m, id, after, n){
   return true;
 }
 function insertPause(m, id, k, n){ return shiftAfter(m, id, k, n); }
+// Move run i so it starts at frame s, keeping its length. It slides through the still time around it: later until
+// it ends where the next run starts (or the drill ends), earlier until it starts where the previous run ends.
+// Past the next run it pushes the later runs on (lengthening the drill only then). False if there's no room at all.
+function slideRun(m, id, i, s){
+  const ic = m.icons[id], L = lastOf(m), runs = runsOf(ic, L), r = runs[i]; if(!r) return false;
+  const lo = i ? runs[i-1].e : 0, nx = runs[i+1], hi = nx ? nx.s : L, len = r.e - r.s;
+  s = Math.max(lo, s); let d = s - r.s; if(!d) return true;
+  if(d > 0 && r.e + d > hi){ // no still time left after it: slide into what there is, then push the rest on
+    const room = hi - r.e; if(!nx && r.e + d > FRAMES_MAX - 1) return false;
+    if(room > 0 && !slideRun(m, id, i, r.s + room)) return false;
+    return shiftAfter(m, id, lo, d - room);
+  }
+  const A = [...ic.keys[r.s] || posAt(ic, r.s)], B = [...ic.keys[r.e] || posAt(ic, r.e)], keys = {};
+  for(const k of keyList(ic)){ if(k <= lo || k >= hi) keys[k] = ic.keys[k]; else if(k > r.s && k < r.e) keys[k + d] = ic.keys[k]; }
+  keys[lo] = keys[lo] || [...A]; keys[s] = A; keys[s + len] = B; if(hi > s + len) keys[hi] = keys[hi] || [...B];
+  ic.keys = keys;
+  // breaks keep neighbouring runs apart where they touch; old ones at the run's ends may no longer be needed
+  const br = new Set((ic.breaks || []).filter(b => b < r.s || b > r.e || (b > r.s && b < r.e)).map(b => b > r.s && b < r.e ? b + d : b));
+  br.delete(lo); br.delete(hi);
+  if(i && s === lo) br.add(lo);
+  if(nx && s + len === hi) br.add(hi);
+  if(br.size) ic.breaks = [...br].sort((a, b) => a - b); else delete ic.breaks;
+  return true;
+}
 // a pause is the still stretch between run i and run i+1: frames a (end of run i) to b (start of run i+1)
 function setPause(m, id, a, b, len){
   const ic = m.icons[id], delta = len - (b - a); if(!delta) return true;
@@ -2300,7 +2326,7 @@ const speedLevel = d => d < 0.05 ? 0 : d < 0.8 ? 1 : d < 1.6 ? 2 : 3;
 // proportion, everything after b moves earlier or later. Lengthens the drill if needed; false if over the limit.
 function retime(m, id, a, b, n){
   const ic = m.icons[id], delta = n - (b - a); if(!delta) return true;
-  if(Math.max(...keyList(ic)) + delta > FRAMES_MAX - 1) return false;
+  if(lastMoveKey(ic) + delta > FRAMES_MAX - 1) return false;
   const keys = {}, map = k => k <= a ? k : k > b ? k + delta : a + Math.max(1, Math.round((k - a) * n / (b - a)));
   let prev = -1;
   for(const k of keyList(ic)){ let nk = map(k); if(nk <= prev) nk = prev + 1; keys[nk] = ic.keys[k]; prev = nk; }
@@ -4333,7 +4359,7 @@ function renderMoveDetail(box, m, id){
     ${rsel != null ? (() => { const r = runs[rsel], lo = rsel ? runs[rsel-1].e : 0; return `
     <div class="sline">Run ${rsel+1} starts at frame ${stepper('rs:-1', r.s+1, 'Run starts at frame')}</div>
     <div class="sline">and takes ${stepper('rd:-1', r.e-r.s, 'Frames this run takes')} frames · arrives at frame ${r.e+1}</div>
-    <p class="hint">${Math.round(runLength(ic, r))} m, ${secs(r.e-r.s)}. ${rsel ? `It can start as soon as run ${rsel} ends (frame ${lo+1}).` : ''} Later runs move to fit.</p>`; })() : `
+    <p class="hint">${Math.round(runLength(ic, r))} m, ${secs(r.e-r.s)}. ${rsel ? `It can start as soon as run ${rsel} ends (frame ${lo+1}).` : ''} ${rsel + 1 < runs.length ? `Moving it later uses up the wait before run ${rsel+2}; after that, later runs move to fit.` : `It can move later until it ends at frame ${L+1}.`}</p>`; })() : `
     <div class="sline">Starts moving at frame ${stepper('ws:-1', s+1, 'Starts moving at frame')}</div>
     <div class="sline">${runs.length > 1 ? 'All runs take' : 'Run takes'} ${stepper('wd:-1', e-s, 'Frames the run takes')} frames · arrives at frame ${e+1}</div>
     <p class="hint">${Math.round(dist)} m${runs.length > 1 ? ' in all' : ''}, ${secs(e-s)}. Changing the start moves the ${runs.length > 1 ? 'runs' : 'run'} later or earlier; changing the frames speeds ${runs.length > 1 ? 'them' : 'it'} up or slows ${runs.length > 1 ? 'them' : 'it'} down. Before and after, they stand still. Drag the ring or dot at either end of the path on the pitch to move where they start or finish.</p>`}
@@ -4388,7 +4414,7 @@ function renderMoveDetail(box, m, id){
   $$('[data-st]', box).forEach(b => b.addEventListener('click', () => {
     const [kind, , d] = b.dataset.st.split(':'), dd = +d, w = moveWindow(ic, L);
     if(kind==='rs' || kind==='rd'){ const r = runs[rsel], lo = rsel ? runs[rsel-1].e : 0, before = framesOf(m);
-      const ok = kind==='rs' ? setPause(m, id, lo, r.s, Math.max(0, r.s + dd - lo)) : retime(m, id, r.s, r.e, Math.max(1, r.e - r.s + dd));
+      const ok = kind==='rs' ? slideRun(m, id, rsel, r.s + dd) : retime(m, id, r.s, r.e, Math.max(1, r.e - r.s + dd));
       if(!ok) return toast(`No room: the drill can't be longer than ${FRAMES_MAX} frames.`);
       lengthened(before); redraw(); return; }
     if(kind==='pl'){ ME.pauseLen = clamp(pauseLen + dd, 1, 30); renderMoveDetail(box, m, id); return; }
@@ -7087,7 +7113,7 @@ function showHats(){
     ${canHelp() ?'<button class="btn ghost wide" id="hatHelp">Help for coaches and admins</button>' : ''}
     <p class="hint">A code can join you to a team or club, make you a coach or admin, or link your child: it does whatever it was made for.</p>
     <p class="hint">Each role has its own tabs. Coaches, team admins, club admins, players and parents each see only their own tools.</p>
-    <p class="hint" style="text-align:center">Version 29 Nov 2026, 14:20</p>`,
+    <p class="hint" style="text-align:center">Version 29 Nov 2026, 15:12</p>`,
     el => {
       $$('[data-hat]', el).forEach(b => b.addEventListener('click', () => { const [kind, id] = b.dataset.hat.split('|'); setHat(hs.find(x => x.kind === kind && x.id === id)); }));
       $('#hatJoin', el).addEventListener('click', () => { closeSheet(); showGate(true); });
@@ -7919,7 +7945,7 @@ async function sendSupport(place, topic, msg, email){
   const id = now + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(36).padStart(2, '0')).join('');
   await fb('POST', ':commit', {writes: [{update: {name: DOCNAME('support/' + id), fields: {kind: sv(place.kind), club: sv(place.club), group: sv(place.group),
     name: sv(place.name), who: sv(place.who), topic: sv(topic), msg: sv(msg), email: sv(email), by: sv(uid), at: {integerValue: String(now)}, status: sv('new'),
-    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('29 Nov 2026, 14:20'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
+    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('29 Nov 2026, 15:12'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
     currentDocument: {exists: false}}]});
 }
 // this phone's requests and their answers, newest first
