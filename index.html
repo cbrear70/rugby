@@ -455,11 +455,14 @@ body.romove #edPlayers, body.romove #edBanner, body.romove #edPasses, body.romov
 .pitch .qdend{fill:var(--accent);stroke:#1A1405;stroke-width:.25;pointer-events:none}
 .pitch .rdold{fill:none;stroke:#fff;stroke-width:.5;opacity:.35;stroke-dasharray:.6 .8;stroke-linecap:round;pointer-events:none}
 .pitch .rdpt{pointer-events:none}
-.pitch .rdpt .core{fill:var(--accent);stroke:#1A1405;stroke-width:.3}
-.pitch .rdpt .ring{fill:none;stroke:var(--accent);stroke-width:.4;transform-box:fill-box;transform-origin:center;animation:rdpulse 1s ease-out infinite}
-@keyframes rdpulse{0%{transform:scale(.6);opacity:1}100%{transform:scale(2.4);opacity:0}}
-.rdbadge{position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:3;pointer-events:none;background:var(--accent);color:var(--accent-ink);font-weight:700;font-size:14px;padding:6px 14px;border-radius:999px;box-shadow:0 2px 10px rgba(0,0,0,.45);white-space:nowrap}
+.pitch .rdpt .core{fill:#2F7CF0;stroke:#fff;stroke-width:.35}
+.pitch .rdpt .ring{fill:none;stroke:#4C9BFF;stroke-width:.45;transform-box:fill-box;transform-origin:center;animation:rdpulse 1s ease-out infinite}
+@keyframes rdpulse{0%{transform:scale(.7);opacity:1}100%{transform:scale(2.6);opacity:0}}
+.rdbadge{position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:3;pointer-events:none;display:flex;align-items:center;flex-wrap:wrap;gap:2px 10px;background:#2F7CF0;color:#fff;font-weight:700;font-size:14px;padding:6px 8px 6px 16px;border-radius:14px;box-shadow:0 2px 10px rgba(0,0,0,.45);width:max-content;max-width:calc(100% - 16px)}
+.rdbadge span{white-space:nowrap}
 .rdbadge b{font-weight:800}
+.rdbadge small{font-weight:500;font-size:12px;opacity:.9}
+.rdbadge .rdx{pointer-events:auto;border:0;background:rgba(255,255,255,.2);color:#fff;width:26px;height:26px;border-radius:50%;font-size:13px;cursor:pointer;flex:none}
 .pitch .qdord{pointer-events:none}
 body.qd #edPlayers, body.qd #showChip, body.qd #edPasses, body.qd #edHint, body.qd #edBanner, body.qd #tPrev, body.qd #tNext, body.qd #tCount{display:none!important}
 body.romove #edQuick, body.romove #qdBar, body.romove #qdTray{display:none!important}
@@ -3065,7 +3068,8 @@ function showDrl(x, opts = {}){
     ${sr.length > 1 ? `<div class="row-btns"><button class="chip" data-sstep="-1"${i > 0 ? '' : ' disabled'}>◀ ${i > 0 ? esc(sr[i - 1].name) : 'First in the series'}</button><button class="chip" data-sstep="1"${i < sr.length - 1 ? '' : ' disabled'}>${i < sr.length - 1 ? esc(sr[i + 1].name) : 'Last in the series'} ▶</button></div>` : ''}
     ${x.text && x.text.trim() ? `<div class="mdpage">${mdHtml(x.text)}</div>` : ''}
     ${parts ? `<div class="field-label" style="margin-top:14px">In this drill</div>${parts}` : !(x.text || '').trim() ? '<p class="muted">Nothing added to it yet.</p>' : ''}
-    <div class="row-btns">${edit ? '<button class="btn ghost" id="dlEdit">Edit</button>' : ''}<button class="btn" data-close>Done</button></div>`, el => {
+    <div class="row-btns">${edit ? '<button class="btn ghost" id="dlEdit">Edit</button>' : ''}<button class="btn ghost" id="dlPdf">PDF</button><button class="btn" data-close>Done</button></div>`, el => {
+    $('#dlPdf', el).addEventListener('click', e => shareDrlPdf(x, ex, e.currentTarget));
     $$('[data-sstep]', el).forEach(b => b.addEventListener('click', () => { const y = sr[i + +b.dataset.sstep]; if(y) showDrl(y, Object.assign({}, opts, {eyebrow: opts.eyebrow && !drls().includes(y) ? opts.eyebrow : drlWhere(y)})); }));
     $$('[data-dpart]', el).forEach(b => b.addEventListener('click', () => { const q = x.parts[+b.dataset.dpart];
       if(q.a) return watchAnim(q.a, ex, again);
@@ -3081,6 +3085,197 @@ function showDrl(x, opts = {}){
 function drlToTeam(x){
   for(const y of [x, ...propExtras(x)]){ if(isDrill(y)) shareDrill(y); else { delete y.draft; delete y.prop; } if(!ratedAge(y) && defaultAge()) y.age = defaultAge(); }
   save();
+}
+/* ---------- A DRILL AS A PDF ----------
+   The drill sheet as an A4 PDF to print or send: its details and notes, then its animations, pages and links in order.
+   An animation can't move on paper, so it comes as 4 stills across the page (from when the first player sets off to
+   when the last one arrives), each showing where everyone is then, the run so far solid and the rest faded. The PDF is
+   written here (Helvetica, JPEG stills), with nothing to load. */
+const PDF_W = 595.28, PDF_H = 841.89, PDF_M = 42;
+// the frames to show: start, two in between and the end of the part where something moves
+function stillFrames(m){
+  const L = lastOf(m); let s = L, e = 0;
+  for(const id of iconIds(m)){ const w = moveWindow(m.icons[id], L); if(w.still) continue; s = Math.min(s, w.s); e = Math.max(e, w.e); }
+  for(const c of carries(m)){ s = Math.min(s, Math.max(0, c.f - (c.pass || 0))); e = Math.max(e, Math.min(L, c.f)); }
+  if(e <= s){ s = 0; e = L; }
+  return [0, 1, 2, 3].map(i => Math.round(s + (e - s) * i / 3)).filter((f, i, a) => a.indexOf(f) === i);
+}
+// the area every still shows: everything that moves, plus the cones, in the stills' shape (w:h = ar)
+function stillBox(m, ar){
+  const xs = [], ys = [];
+  for(const id of iconIds(m)) for(let k = 0; k < framesOf(m); k++){ const p = iconPos(m, id, k); xs.push(p[0]); ys.push(p[1]); }
+  for(const c of m.cones || []){ xs.push(c.x); ys.push(c.y); }
+  if(!xs.length){ xs.push(0, 70); ys.push(0, 120); }
+  let x0 = Math.min(...xs) - 7, x1 = Math.max(...xs) + 7, y0 = Math.min(...ys) - 7, y1 = Math.max(...ys) + 7, w = x1 - x0, h = y1 - y0;
+  if(w / h > ar){ const nh = w / ar; y0 -= (nh - h) / 2; h = nh; } else { const nw = h * ar; x0 -= (nw - w) / 2; w = nw; }
+  return [x0, y0, w, h];
+}
+function stillSvg(m, f, box, W, H){
+  const pl = ps => ps.map(p => p[0].toFixed(2) + ',' + p[1].toFixed(2)).join(' ');
+  let runs = '', toks = '';
+  for(const id of iconIds(m)){
+    const col = id === 'ball' ? '#FFFFFF' : moveColor(m, id), pts = [...Array(framesOf(m))].map((_, k) => iconPos(m, id, k)), dash = id === 'ball' ? ' stroke-dasharray="1 .8"' : '';
+    runs += `<polyline points="${pl(pts)}" fill="none" stroke="${col}" stroke-width=".45" stroke-linecap="round" stroke-linejoin="round" opacity=".3"${dash}/>`;
+    if(f > 0) runs += `<polyline points="${pl(pts.slice(0, f + 1))}" fill="none" stroke="${col}" stroke-width=".55" stroke-linecap="round" stroke-linejoin="round"${dash}/>`;
+    const p = iconPos(m, id, f);
+    if(id === 'ball'){ toks += ballSVG({x: p[0], y: p[1]}); continue; }
+    const tc = textOn(col), fs = id.length > 1 ? 5.1 : 5.8;
+    toks += `<g transform="translate(${p[0].toFixed(2)} ${p[1].toFixed(2)}) scale(${TOK})"><path d="${SHIRT}" fill="${col}" stroke="${tc === '#fff' ? 'rgba(255,255,255,.9)' : 'rgba(0,0,0,.6)'}" stroke-width=".6" stroke-linejoin="round"/>`
+      + `<text y="${fs > 5.5 ? 3 : 2.8}" text-anchor="middle" font-size="${fs}" fill="${tc}" font-family="Arial Narrow,Arial,Helvetica,sans-serif" font-weight="700">${esc(id)}</text></g>`;
+  }
+  const cones = (m.cones || []).map(c => `<g transform="translate(${c.x} ${c.y})"><circle r="1" fill="rgba(0,0,0,.45)"/><circle r=".72" fill="${coneColour(c.c)}" stroke="#fff" stroke-width=".14"/></g>`).join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="${box.map(v => v.toFixed(2)).join(' ')}" preserveAspectRatio="xMidYMid slice">${pitchLines().replace('<g class="layer"></g>', '').replace(/Barlow,system-ui,/g, 'Arial,Helvetica,')}${cones}${runs}${toks}</svg>`;
+}
+// an SVG drawn into a JPEG: {w, h, data (bytes as a binary string)}
+async function svgJpeg(svg, W, H){
+  const img = new Image(); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  await (img.decode ? img.decode() : new Promise((ok, no) => { img.onload = ok; img.onerror = no; }));
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d'); g.fillStyle = '#1B4F27'; g.fillRect(0, 0, W, H); g.drawImage(img, 0, 0, W, H);
+  return {w: W, h: H, data: atob(cv.toDataURL('image/jpeg', .86).split(',')[1])};
+}
+// text in the PDF's own fonts: Windows-1252 bytes, widths measured with Arial (the same widths as Helvetica)
+const PDF_CP = {'€': 128, '‚': 130, 'ƒ': 131, '„': 132, '…': 133, '†': 134, '‡': 135, 'ˆ': 136, '‰': 137, 'Š': 138, '‹': 139, 'Œ': 140, 'Ž': 142, '‘': 145, '’': 146, '“': 147, '”': 148, '•': 149, '–': 150, '—': 151, '˜': 152, '™': 153, 'š': 154, '›': 155, 'œ': 156, 'ž': 158, 'Ÿ': 159, '→': '->', '←': '<-', '↑': '^', '▶': '>', '◀': '<', '✓': 'v', '✕': 'x'};
+const pdfText = s => [...String(s || '')].map(ch => { const c = ch.codePointAt(0), q = PDF_CP[ch];
+  return typeof q === 'string' ? q : q ? String.fromCharCode(q) : c < 32 ? ' ' : c < 127 || (c >= 160 && c < 256) ? ch : ''; }).join('');
+const pdfStr = s => '(' + s.replace(/[\\()]/g, '\\$&') + ')';
+let pdfMeasure = null;
+function textW(s, size, bold){
+  if(!pdfMeasure) pdfMeasure = document.createElement('canvas').getContext('2d');
+  pdfMeasure.font = `${bold ? 'bold ' : ''}100px Arial, Helvetica, sans-serif`;
+  return pdfMeasure.measureText(s).width * size / 100;
+}
+function wrapText(s, size, bold, width){
+  const out = [];
+  for(const para of String(s).split('\n')){
+    let line = '';
+    for(const word of para.split(/\s+/).filter(Boolean)){
+      const t = line ? line + ' ' + word : word;
+      if(!line || textW(t, size, bold) <= width){ line = t; continue; }
+      out.push(line); line = word;
+      while(textW(line, size, bold) > width && line.length > 1){ let k = line.length - 1; while(k > 1 && textW(line.slice(0, k), size, bold) > width) k--; out.push(line.slice(0, k)); line = line.slice(k); }
+    }
+    out.push(line);
+  }
+  return out;
+}
+/* A small PDF writer: pages of text, lines and JPEG images, top-down coordinates in points. */
+function PdfDoc(){
+  const pages = [], imgs = [];
+  let cur = null, y = PDF_M;
+  const page = () => { cur = []; pages.push(cur); y = PDF_M; };
+  const fy = v => (PDF_H - v).toFixed(2);
+  const doc = {
+    get y(){ return y; }, set y(v){ y = v; },
+    room: h => { if(!cur || y + h > PDF_H - PDF_M - 14) page(); },
+    newPage: page,
+    text(s, x, size, {bold, color = '0 0 0'} = {}){ cur.push(`BT /${bold ? 'F2' : 'F1'} ${size} Tf ${color} rg ${x.toFixed(2)} ${fy(y + size * .8)} Td ${pdfStr(s)} Tj ET`); },
+    // wrapped text from y down; y ends under it
+    para(s, {size = 10, bold, color, x = PDF_M, width = PDF_W - 2 * PDF_M, gap = 1.35, indent = ''} = {}){
+      indent = pdfText(indent);
+      wrapText(pdfText(s), size, bold, width - (indent ? textW(indent, size) : 0)).forEach((l, i) => {
+        doc.room(size * gap); if(indent && !i) doc.text(indent, x, size, {bold, color});
+        doc.text(l, x + (indent ? textW(indent, size) : 0), size, {bold, color}); y += size * gap; });
+    },
+    rule(color = '.82 .82 .82'){ doc.room(6); cur.push(`${color} RG .6 w ${PDF_M} ${fy(y)} m ${(PDF_W - PDF_M).toFixed(2)} ${fy(y)} l S`); y += 6; },
+    rect(x, top, w, h, color){ cur.push(`${color} RG .5 w ${x.toFixed(2)} ${fy(top + h)} ${w.toFixed(2)} ${h.toFixed(2)} re S`); },
+    image(im, x, top, w, h){ imgs.push(im); cur.push(`q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${x.toFixed(2)} ${fy(top + h)} cm /Im${imgs.length} Do Q`); },
+    // the file, with "page n of N" and footer on each page
+    bytes(footer){
+      const objs = [], add = s => objs.push(s);
+      const font1 = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+      const font2 = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+      const imIds = imgs.map(im => add(`<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.data.length} >>\nstream\n${im.data}\nendstream`));
+      const pagesId = objs.length + 1 + pages.length * 2;
+      const kids = pages.map((ops, i) => {
+        const foot = `BT /F1 8 Tf .45 .45 .45 rg ${PDF_M} 22 Td ${pdfStr(pdfText(footer))} Tj ET BT /F1 8 Tf .45 .45 .45 rg ${(PDF_W - PDF_M - textW(`Page ${i + 1} of ${pages.length}`, 8)).toFixed(2)} 22 Td (Page ${i + 1} of ${pages.length}) Tj ET`;
+        const body = ops.concat(foot).join('\n'), cs = add(`<< /Length ${body.length} >>\nstream\n${body}\nendstream`);
+        return add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${PDF_W} ${PDF_H}] /Contents ${cs} 0 R /Resources << /Font << /F1 ${font1} 0 R /F2 ${font2} 0 R >> /XObject << ${imIds.map((id, k) => `/Im${k + 1} ${id} 0 R`).join(' ')} >> >> >>`);
+      });
+      add(`<< /Type /Pages /Kids [${kids.map(k => k + ' 0 R').join(' ')}] /Count ${kids.length} >>`);
+      const cat = add(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`);
+      let out = '%PDF-1.4\n%\xE2\xE3\xCF\xD3\n'; const offs = [];
+      objs.forEach((o, i) => { offs.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+      const xref = out.length;
+      out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offs.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size ${objs.length + 1} /Root ${cat} 0 R >>\nstartxref\n${xref}\n%%EOF`;
+      const b = new Uint8Array(out.length); for(let i = 0; i < out.length; i++) b[i] = out.charCodeAt(i) & 255; return b;
+    }
+  };
+  return doc;
+}
+// notes in the simple marks, as PDF paragraphs
+function pdfNotes(doc, src){
+  const plain = t => t.replace(/\[([^\]]+)\]\((\S+?)\)/g, '$1 ($2)').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/(^|[\s(])_([^_]+)_/g, '$1$2');
+  let para = [];
+  const endPara = () => { if(para.length){ doc.para(plain(para.join(' '))); doc.y += 4; para = []; } };
+  for(const raw of String(src || '').split(/\r?\n/)){
+    const l = raw.trim(); let m;
+    if(!l){ endPara(); continue; }
+    if((m = l.match(/^(#{1,3})\s+(.*)$/))){ endPara(); doc.room(30); doc.y += 4; doc.para(plain(m[2]), {size: m[1].length === 1 ? 13 : 11.5, bold: true}); doc.y += 2; continue; }
+    if((m = l.match(/^([-*•]|\d+[.)])\s+(.*)$/))){ endPara(); doc.para(plain(m[2]), {indent: /^\d/.test(m[1]) ? m[1] + '  ' : '•  ', x: PDF_M + 8, width: PDF_W - 2 * PDF_M - 8}); doc.y += 1.5; continue; }
+    para.push(l);
+  }
+  endPara();
+}
+async function drlPdf(x, ex = []){
+  const pool = allDrls().concat(ex.filter(isDrl)), sr = seriesOf(x, pool), doc = PdfDoc(), CW = PDF_W - 2 * PDF_M;
+  doc.newPage();
+  doc.para([S.sync && S.sync.groupName, 'Drill sheet'].filter(Boolean).join(' · ').toUpperCase(), {size: 8.5, bold: true, color: '.13 .45 .25'}); doc.y += 2;
+  doc.para(x.name || 'Drill', {size: 20, bold: true, gap: 1.2}); doc.y += 3;
+  doc.para(drlMeta(x, pool), {size: 9.5, color: '.35 .35 .35'}); doc.y += 4;
+  const field = (k, v) => { if(v){ doc.para(k + ':  ' + v, {size: 10}); doc.y += 1; } };
+  field('Purpose', x.purpose);
+  field('Principles of play', principleNames(x).join(', '));
+  if(sr.length > 1) field('Series', `${x.series.name}, step ${sr.indexOf(x) + 1} of ${sr.length}: ` + sr.map((d, j) => `${j + 1}. ${d.name}`).join('  '));
+  doc.y += 2; doc.rule();
+  if((x.text || '').trim()){ doc.para('Notes', {size: 13, bold: true}); doc.y += 3; pdfNotes(doc, x.text); doc.y += 4; }
+  const n = 4, gap = 8, cw = (CW - gap * (n - 1)) / n, ch = cw * 88 / 62, scale = 3, W = Math.round(cw * scale), H = Math.round(ch * scale);
+  for(const q of x.parts || []){
+    if(q.a){
+      const m = animOf(q.a, ex);
+      doc.room(ch + 70); doc.y += 6;
+      if(!m){ doc.para('Animation no longer there', {size: 12, bold: true, color: '.5 .5 .5'}); continue; }
+      doc.para('Animation: ' + m.name, {size: 13, bold: true}); doc.y += 2;
+      if(m.desc) { doc.para(m.desc, {size: 10}); doc.y += 2; }
+      const np = iconIds(m).filter(i => i !== 'ball').length;
+      doc.para(`${clsName(catOf(m))} · ${np} player${np === 1 ? '' : 's'}${m.icons.ball ? ' + ball' : ''} · ${secs(framesOf(m))}. Faded lines show each whole run; solid lines show the run so far.`, {size: 8.5, color: '.4 .4 .4'});
+      doc.y += 4; doc.room(ch + 20);
+      const fs = stillFrames(m), box = stillBox(m, 62 / 88), top = doc.y, x0 = PDF_M + (CW - (fs.length * cw + (fs.length - 1) * gap)) / 2;
+      for(let k = 0; k < fs.length; k++){
+        const im = await svgJpeg(stillSvg(m, fs[k], box, W, H), W, H), left = x0 + k * (cw + gap);
+        doc.image(im, left, top, cw, ch); doc.rect(left, top, cw, ch, '.75 .75 .75');
+        const cap = `${k + 1}. ${k === 0 ? 'Start' : k === fs.length - 1 ? 'End' : 'Frame ' + (fs[k] + 1)}`;
+        doc.y = top + ch + 4; doc.text(cap, left + (cw - textW(cap, 9, true)) / 2, 9, {bold: true});
+      }
+      doc.y = top + ch + 20;
+    } else {
+      const r = resOf(q.r, ex);
+      doc.room(50); doc.y += 6;
+      if(!r){ doc.para('Page no longer there', {size: 12, bold: true, color: '.5 .5 .5'}); continue; }
+      if(resIcon(r) === '🔗'){ doc.para('Link: ' + r.title, {size: 12, bold: true}); doc.para(r.url, {size: 9.5, color: '.1 .3 .7'}); doc.y += 4; continue; }
+      doc.para('Page: ' + r.title, {size: 13, bold: true}); doc.y += 3;
+      pdfNotes(doc, r.body);
+      for(const l of (r.url ? [{title: r.title, url: r.url}] : []).concat(r.links || [])) if(safeUrl(l.url)) doc.para((l.title || hostOf(l.url)) + ': ' + l.url, {size: 9.5, color: '.1 .3 .7'});
+      doc.y += 4;
+    }
+  }
+  const when = new Date().toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric'});
+  return doc.bytes(`${x.name} · Rugby Team Picker · ${when}`);
+}
+// make the PDF and hand it over: the phone's share sheet (Save to Files, Print, Mail…) or, where there isn't one, a download
+async function shareDrlPdf(x, ex, btn){
+  if(btn){ btn.disabled = true; btn.textContent = 'Making the PDF…'; }
+  try {
+    const bytes = await drlPdf(x, ex), name = (x.name || 'drill').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() + '.pdf';
+    const file = new File([bytes], name, {type: 'application/pdf'});
+    if(!INFRAME && navigator.canShare && navigator.canShare({files: [file]})){
+      try { await navigator.share({files: [file], title: x.name}); } catch(e){ if(e.name !== 'AbortError') throw e; }
+    } else {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000); toast('PDF saved');
+    }
+  } catch(e){ console.error(e); toast('Could not make the PDF'); }
+  finally { if(btn){ btn.disabled = false; btn.textContent = 'PDF'; } }
 }
 /* The drill editor: name, classification, usual time, series (and where in it), age groups, notes, and its animations,
    pages and links (picked from the shelves, or made new from here). w is the copy being changed, kept while a page or
@@ -3350,14 +3545,35 @@ function tripLabel(){
 }
 
 /* ---------- Redraw from a point ----------
-   Press on a player's path and draw: the run is redrawn from that point (see redrawFrom). On in Quick draw's Runs
-   step for every shirt, and in Fine-tune for the selected player once "Redraw part" is on in the banner (there the
-   path is covered in frame dots, which drag as before while it's off). ME.rd = {id, f, start, trail} while drawing. */
+   Pick a point on a player's run, then draw the new route from it: the run is redrawn from there (see redrawFrom).
+   On in Quick draw's Runs step for every shirt, and in Fine-tune for the selected player once "Redraw part" is on in
+   the banner (there the path is covered in frame dots, which drag as before while it's off).
+   - Click (or tap) a point on the line: it becomes the picked point, marked with a pulsing blue dot and named in a
+     badge at the top of the pitch, and stays picked. In Quick draw that's ME.rdSel = {mid, id, f}; in Fine-tune the
+     picked point is simply the current frame, so clicking the line moves the frame there (as clicking a dot does).
+   - Press on the picked point (even with the shirt standing on it) and drag: redraw from there. Pressing anywhere
+     else on a line and dragging also works, from that spot. ME.rd = {id, f, start, trail} while drawing. */
 const rdArmed = () => !roMove() && (qdOn() ? ME.qd.step === 'trace' : !!ME.editing && ME.editing !== 'ball' && ME.rdMode === ME.editing);
+// the picked point {id, f} (whole frame), or null
+function rdSelOf(m){
+  if(!rdArmed() || !m) return null;
+  if(qdOn()){ const s = ME.rdSel; return s && s.mid === m.id && m.icons[s.id] && runsOf(m.icons[s.id], lastOf(m)).length ? s : null; }
+  const ic = m.icons[ME.editing]; if(!ic || !runsOf(ic, lastOf(m)).length) return null;
+  const fr = rdFrameOf(ic, lastOf(m), Math.round(ME.frame)); return fr ? {id: ME.editing, f: fr.fs} : null;
+}
+function rdPickPoint(m, id, f){
+  if(qdOn()) ME.rdSel = {mid: m.id, id, f};
+  else { ME.frame = f; updateTransport(); }
+  renderMoveLayer();
+}
+function rdClearSel(){ ME.rdSel = null; if(!qdOn()) ME.rdMode = null; renderBanner(); renderMoveLayer(); }
 // what a touch at x, y lands on when redraw is armed: undefined = not armed (normal picking), null = not a path
 function rdPick(x, y){
   if(!rdArmed()) return undefined;
   const m = curMove(), f = ME.frame, lim = Math.max(1.6, 14 / moveCtl.scale);
+  // the picked point comes first, even with a shirt standing on it
+  const sel = rdSelOf(m);
+  if(sel){ const P = posAt(m.icons[sel.id], sel.f); if(Math.hypot(P[0]-x, P[1]-y) <= Math.max(2, lim)) return {id: `rd:${sel.id}:${sel.f}`, x: P[0], y: P[1]}; }
   const ids = qdOn() ? iconIds(m).filter(i => i !== 'ball') : [ME.editing];
   // shirts, cones and the end rings keep their own touches
   if(iconIds(m).some(i => { const p = iconPos(m, i, f); return Math.hypot(p[0]-x, p[1]-y) < 1.8; })) return null;
@@ -3375,13 +3591,19 @@ function rdPress(hid){
 function rdRelease(){ if(!ME.rdPress) return; ME.rdPress = null; if(!ME.rd) renderMoveLayer(); }
 // where the marker goes: the start frame, its point, and the badge text
 function rdMark(m){
-  const at = ME.rd || ME.rdPress; if(!at || !m.icons[at.id]) return null;
+  const at = ME.rd || ME.rdPress || rdSelOf(m); if(!at || !m.icons[at.id]) return null;
   const fr = rdFrameOf(m.icons[at.id], lastOf(m), at.f); if(!fr) return null;
   return {id: at.id, fr, p: posAt(m.icons[at.id], fr.fs)};
 }
+// the badge at the top of the pitch: on whenever there's a picked point (or, in Fine-tune's Redraw part, to say how)
 function rdBadge(m){
-  const b = $('#rdBadge'), mk = rdMark(m); b.hidden = !mk; if(!mk) return;
-  b.innerHTML = `#${mk.id} · redraw from <b>frame ${mk.fr.fs + 1}</b>${mk.fr.n > 1 ? ` · run ${mk.fr.ri + 1}` : ''}`;
+  const b = $('#rdBadge'), mk = rdMark(m), ft = rdArmed() && !qdOn();
+  b.hidden = !mk && !ft; if(b.hidden) return;
+  b.innerHTML = (mk ? `<span>#${mk.id} · redraw from <b>frame ${mk.fr.fs + 1}</b>${mk.fr.n > 1 ? ` · run ${mk.fr.ri + 1}` : ''}</span>`
+      + `<small>${ME.rd ? 'Let go to finish' : 'Drag from the blue dot to draw the new route'}</small>`
+    : '<span>Click a point on the path to redraw from there</span>')
+    + (ME.rd ? '' : '<button type="button" class="rdx" aria-label="Stop redrawing">✕</button>');
+  const x = $('.rdx', b); if(x) x.onclick = rdClearSel;
 }
 function rdStart(hid){
   const [, id, f] = hid.split(':'), m = curMove(), fr = rdFrameOf(m.icons[id], lastOf(m), +f), p = posAt(m.icons[id], fr ? fr.fs : +f);
@@ -3394,7 +3616,7 @@ function rdEnd(){
   const res = redrawFrom(m, rd.id, rd.f, simplifyTrail(rd.trail));
   if(!res){ renderMoveLayer(); return toast('Draw a longer line from the point on the run'); }
   const msg = `#${rd.id}: ${res.rejoined ? 'rerouted' : 'redrawn from there'}, ${Math.round(res.metres)} m in ${qdSecs(res.frames)}`;
-  if(qdOn()){ fitFrames(m); qdChanged(); }
+  if(qdOn()){ ME.rdSel = null; fitFrames(m); qdChanged(); }
   else { save(); if(ME.frame > lastOf(m)) ME.frame = lastOf(m); renderBanner(); renderMoveLayer(); updateTransport(); }
   toast(msg);
 }
@@ -3416,8 +3638,8 @@ function rdOverlay(m){
   }
   // the pulse keeps its rhythm across redraws (the layer is redrawn on every finger move)
   const [x, y] = mk.p.map(v => v.toFixed(2)), ph = `style="animation-delay:-${Math.round(performance.now() % 1000)}ms"`;
-  return s + `<g class="rdpt"><circle class="ring" cx="${x}" cy="${y}" r="1.2" ${ph}/><circle class="core" cx="${x}" cy="${y}" r="1"/>`
-    + `<text x="${x}" y="${(mk.p[1] - 1.8).toFixed(2)}" text-anchor="middle" font-size="1.7" fill="#F2C230" font-weight="800" font-family="Barlow,sans-serif" paint-order="stroke" stroke="rgba(0,0,0,.75)" stroke-width=".45">${mk.fr.fs + 1}</text></g>`;
+  return s + `<g class="rdpt"><circle class="ring" cx="${x}" cy="${y}" r="1.4" ${ph}/><circle class="ring" cx="${x}" cy="${y}" r="1.4" style="animation-delay:-${Math.round((performance.now() + 500) % 1000)}ms"/><circle class="core" cx="${x}" cy="${y}" r="1"/>`
+    + `<text x="${x}" y="${(mk.p[1] - 2.2).toFixed(2)}" text-anchor="middle" font-size="1.8" fill="#6FB0FF" font-weight="800" font-family="Barlow,sans-serif" paint-order="stroke" stroke="rgba(0,0,0,.75)" stroke-width=".45">${mk.fr.fs + 1}</text></g>`;
 }
 
 const moveCtl = PitchCtl($('#movePitch'), {
@@ -3438,7 +3660,7 @@ const moveCtl = PitchCtl($('#movePitch'), {
   tapEmpty: (x, y) => qdOn() && qdTapEmpty(x, y),
   tap: id => {
     if(roMove()) return;
-    if(id.startsWith('rd:')) return toast('Press on the line and draw the new route from there');
+    if(id.startsWith('rd:')){ const [, pid, f] = id.split(':'), m = curMove(), fr = rdFrameOf(m.icons[pid], lastOf(m), +f); if(fr) rdPickPoint(m, pid, fr.fs); return; }
     if(qdOn()) return qdTap(id);
     if(id.startsWith('c:')) return showCone(id.slice(2));
     if(id.startsWith('start:') || id.startsWith('end:')) return startPathEdit(id.split(':')[1]);
@@ -6783,7 +7005,7 @@ function showHats(){
     ${canHelp() ?'<button class="btn ghost wide" id="hatHelp">Help for coaches and admins</button>' : ''}
     <p class="hint">A code can join you to a team or club, make you a coach or admin, or link your child: it does whatever it was made for.</p>
     <p class="hint">Each role has its own tabs. Coaches, team admins, club admins, players and parents each see only their own tools.</p>
-    <p class="hint" style="text-align:center">Version 29 Nov 2026, 12:40</p>`,
+    <p class="hint" style="text-align:center">Version 29 Nov 2026, 12:51</p>`,
     el => {
       $$('[data-hat]', el).forEach(b => b.addEventListener('click', () => { const [kind, id] = b.dataset.hat.split('|'); setHat(hs.find(x => x.kind === kind && x.id === id)); }));
       $('#hatJoin', el).addEventListener('click', () => { closeSheet(); showGate(true); });
@@ -7615,7 +7837,7 @@ async function sendSupport(place, topic, msg, email){
   const id = now + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(36).padStart(2, '0')).join('');
   await fb('POST', ':commit', {writes: [{update: {name: DOCNAME('support/' + id), fields: {kind: sv(place.kind), club: sv(place.club), group: sv(place.group),
     name: sv(place.name), who: sv(place.who), topic: sv(topic), msg: sv(msg), email: sv(email), by: sv(uid), at: {integerValue: String(now)}, status: sv('new'),
-    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('29 Nov 2026, 12:40'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
+    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('29 Nov 2026, 12:51'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
     currentDocument: {exists: false}}]});
 }
 // this phone's requests and their answers, newest first
