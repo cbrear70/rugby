@@ -3146,9 +3146,9 @@ const pdfText = s => [...String(s || '')].map(ch => { const c = ch.codePointAt(0
   return typeof q === 'string' ? q : q ? String.fromCharCode(q) : c < 32 ? ' ' : c < 127 || (c >= 160 && c < 256) ? ch : ''; }).join('');
 const pdfStr = s => '(' + s.replace(/[\\()]/g, '\\$&') + ')';
 let pdfMeasure = null;
-function textW(s, size, bold){
+function textW(s, size, bold, italic){
   if(!pdfMeasure) pdfMeasure = document.createElement('canvas').getContext('2d');
-  pdfMeasure.font = `${bold ? 'bold ' : ''}100px Arial, Helvetica, sans-serif`;
+  pdfMeasure.font = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}100px Arial, Helvetica, sans-serif`;
   return pdfMeasure.measureText(s).width * size / 100;
 }
 function wrapText(s, size, bold, width){
@@ -3165,23 +3165,70 @@ function wrapText(s, size, bold, width){
   }
   return out;
 }
+// the simple marks inside a line of notes (as mdInline shows them in the app): **bold**, _italic_, [words](https://…),
+// a bare https://… link and ![picture](https://…) (a link in the PDF). Runs of {t, b, i, url}, marks inside marks too.
+const MARKS_RX = /!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|\*\*([^*]+)\*\*|(^|[\s(])(?:(https?:\/\/[^\s]*[^\s.,;:!?)])|_([^_]+)_(?=[\s.,;:!?)]|$))/g;
+function markRuns(src, st = {}){
+  const out = [], rx = new RegExp(MARKS_RX.source, 'g'); let at = 0, m;
+  const plain = t => { if(t) out.push(Object.assign({}, st, {t})); };
+  while((m = rx.exec(src))){
+    plain(src.slice(at, m.index)); at = rx.lastIndex;
+    if(m[2]) out.push(Object.assign({}, st, {t: m[1] || 'Picture', url: m[2]}));
+    else if(m[4]) out.push(...markRuns(m[3], Object.assign({}, st, {url: m[4]})));
+    else if(m[5] != null) out.push(...markRuns(m[5], Object.assign({}, st, {b: true})));
+    else { plain(m[6]); if(m[7]) out.push(Object.assign({}, st, {t: m[7], url: m[7]})); else out.push(...markRuns(m[8], Object.assign({}, st, {i: true}))); }
+  }
+  plain(src.slice(at)); return out;
+}
+const PDF_LINK = '.1 .3 .7';
 /* A small PDF writer: pages of text, lines and JPEG images, top-down coordinates in points. */
 function PdfDoc(){
-  const pages = [], imgs = [];
+  const pages = [], imgs = [], anns = [];
   let cur = null, y = PDF_M;
-  const page = () => { cur = []; pages.push(cur); y = PDF_M; };
+  const page = () => { cur = []; pages.push(cur); anns.push([]); y = PDF_M; };
+  const fontOf = (b, i) => b && i ? 'F4' : b ? 'F2' : i ? 'F3' : 'F1';
   const fy = v => (PDF_H - v).toFixed(2);
   const doc = {
     get y(){ return y; }, set y(v){ y = v; },
     room: h => { if(!cur || y + h > PDF_H - PDF_M - 14) page(); },
     newPage: page,
-    text(s, x, size, {bold, color = '0 0 0'} = {}){ cur.push(`BT /${bold ? 'F2' : 'F1'} ${size} Tf ${color} rg ${x.toFixed(2)} ${fy(y + size * .8)} Td ${pdfStr(s)} Tj ET`); },
+    text(s, x, size, {bold, italic, color = '0 0 0'} = {}){ cur.push(`BT /${fontOf(bold, italic)} ${size} Tf ${color} rg ${x.toFixed(2)} ${fy(y + size * .8)} Td ${pdfStr(s)} Tj ET`); },
     // wrapped text from y down; y ends under it
-    para(s, {size = 10, bold, color, x = PDF_M, width = PDF_W - 2 * PDF_M, gap = 1.35, indent = ''} = {}){
+    para(s, o = {}){ doc.rich([{t: s, b: o.bold, url: o.url}], o); },
+    // wrapped text in runs of {t, b, i, url} (see markRuns): bold, italic, and links (blue, underlined, clickable)
+    rich(runs, {size = 10, bold, color = '0 0 0', x = PDF_M, width = PDF_W - 2 * PDF_M, gap = 1.35, indent = ''} = {}){
       indent = pdfText(indent);
-      wrapText(pdfText(s), size, bold, width - (indent ? textW(indent, size) : 0)).forEach((l, i) => {
-        doc.room(size * gap); if(indent && !i) doc.text(indent, x, size, {bold, color});
-        doc.text(l, x + (indent ? textW(indent, size) : 0), size, {bold, color}); y += size * gap; });
+      const ix = indent ? textW(indent, size, bold) : 0, w = width - ix, lines = [[]];
+      let lw = 0, sp = false;
+      // words, each knowing its style and whether a space comes before it
+      for(const r of runs){
+        const b = !!(r.b || bold), it = !!r.i, txt = pdfText(r.t), sw = textW(' ', size, b, it);
+        for(const t of txt.split(/(\s+)/)){
+          if(!t) continue; if(/^\s+$/.test(t)){ sp = true; continue; }
+          let word = {t, b, i: it, url: r.url, sp}; sp = false;
+          const ww = () => textW(word.t, size, b, it);
+          if(lines[lines.length - 1].length && lw + (word.sp ? sw : 0) + ww() > w){ lines.push([]); lw = 0; }
+          if(!lines[lines.length - 1].length) word.sp = false;
+          // a word too long for a line is split
+          while(ww() > w && word.t.length > 1){ let k = word.t.length - 1; while(k > 1 && textW(word.t.slice(0, k), size, b, it) > w) k--;
+            lines[lines.length - 1].push(Object.assign({}, word, {t: word.t.slice(0, k)})); lines.push([]); word = Object.assign({}, word, {t: word.t.slice(k), sp: false}); lw = 0; }
+          lw += (word.sp ? sw : 0) + ww(); lines[lines.length - 1].push(word);
+        }
+      }
+      lines.forEach((line, n) => {
+        doc.room(size * gap); if(indent && !n) doc.text(indent, x, size, {bold, color});
+        let cx = x + ix;
+        line.forEach((wd, k) => {
+          const sw = textW(' ', size, wd.b, wd.i); if(k && wd.sp) cx += sw;
+          const ww = textW(wd.t, size, wd.b, wd.i);
+          doc.text(wd.t, cx, size, {bold: wd.b, italic: wd.i, color: wd.url ? PDF_LINK : color});
+          if(wd.url){ const base = y + size * .95, sx = k && wd.sp && line[k - 1].url === wd.url ? cx - sw : cx;
+            cur.push(`${PDF_LINK} RG .5 w ${sx.toFixed(2)} ${fy(base)} m ${(cx + ww).toFixed(2)} ${fy(base)} l S`);
+            anns[anns.length - 1].push({x0: sx, x1: cx + ww, top: y, bot: y + size * 1.1, url: wd.url}); }
+          cx += ww;
+        });
+        y += size * gap;
+      });
     },
     rule(color = '.82 .82 .82'){ doc.room(6); cur.push(`${color} RG .6 w ${PDF_M} ${fy(y)} m ${(PDF_W - PDF_M).toFixed(2)} ${fy(y)} l S`); y += 6; },
     rect(x, top, w, h, color){ cur.push(`${color} RG .5 w ${x.toFixed(2)} ${fy(top + h)} ${w.toFixed(2)} ${h.toFixed(2)} re S`); },
@@ -3191,12 +3238,16 @@ function PdfDoc(){
       const objs = [], add = s => objs.push(s);
       const font1 = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
       const font2 = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+      const font3 = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >>');
+      const font4 = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-BoldOblique /Encoding /WinAnsiEncoding >>');
+      // the links on each page, to tap or click
+      const annIds = anns.map(list => list.map(q => add(`<< /Type /Annot /Subtype /Link /Rect [${q.x0.toFixed(2)} ${fy(q.bot)} ${q.x1.toFixed(2)} ${fy(q.top)}] /Border [0 0 0] /A << /S /URI /URI ${pdfStr(pdfText(q.url))} >> >>`)));
       const imIds = imgs.map(im => add(`<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.data.length} >>\nstream\n${im.data}\nendstream`));
       const pagesId = objs.length + 1 + pages.length * 2;
       const kids = pages.map((ops, i) => {
         const foot = `BT /F1 8 Tf .45 .45 .45 rg ${PDF_M} 22 Td ${pdfStr(pdfText(footer))} Tj ET BT /F1 8 Tf .45 .45 .45 rg ${(PDF_W - PDF_M - textW(`Page ${i + 1} of ${pages.length}`, 8)).toFixed(2)} 22 Td (Page ${i + 1} of ${pages.length}) Tj ET`;
         const body = ops.concat(foot).join('\n'), cs = add(`<< /Length ${body.length} >>\nstream\n${body}\nendstream`);
-        return add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${PDF_W} ${PDF_H}] /Contents ${cs} 0 R /Resources << /Font << /F1 ${font1} 0 R /F2 ${font2} 0 R >> /XObject << ${imIds.map((id, k) => `/Im${k + 1} ${id} 0 R`).join(' ')} >> >> >>`);
+        return add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${PDF_W} ${PDF_H}] /Contents ${cs} 0 R${annIds[i].length ? ` /Annots [${annIds[i].map(id => id + ' 0 R').join(' ')}]` : ''} /Resources << /Font << /F1 ${font1} 0 R /F2 ${font2} 0 R /F3 ${font3} 0 R /F4 ${font4} 0 R >> /XObject << ${imIds.map((id, k) => `/Im${k + 1} ${id} 0 R`).join(' ')} >> >> >>`);
       });
       add(`<< /Type /Pages /Kids [${kids.map(k => k + ' 0 R').join(' ')}] /Count ${kids.length} >>`);
       const cat = add(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`), info = add(`<< /Title ${pdfStr(pdfText(title))} /Producer (Rugby Team Picker) >>`);
@@ -3211,14 +3262,13 @@ function PdfDoc(){
 }
 // notes in the simple marks, as PDF paragraphs
 function pdfNotes(doc, src){
-  const plain = t => t.replace(/\[([^\]]+)\]\((\S+?)\)/g, '$1 ($2)').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/(^|[\s(])_([^_]+)_/g, '$1$2');
   let para = [];
-  const endPara = () => { if(para.length){ doc.para(plain(para.join(' '))); doc.y += 4; para = []; } };
+  const endPara = () => { if(para.length){ doc.rich(markRuns(para.join(' '))); doc.y += 4; para = []; } };
   for(const raw of String(src || '').split(/\r?\n/)){
     const l = raw.trim(); let m;
     if(!l){ endPara(); continue; }
-    if((m = l.match(/^(#{1,3})\s+(.*)$/))){ endPara(); doc.room(30); doc.y += 4; doc.para(plain(m[2]), {size: m[1].length === 1 ? 13 : 11.5, bold: true}); doc.y += 2; continue; }
-    if((m = l.match(/^([-*•]|\d+[.)])\s+(.*)$/))){ endPara(); doc.para(plain(m[2]), {indent: /^\d/.test(m[1]) ? m[1] + '  ' : '•  ', x: PDF_M + 8, width: PDF_W - 2 * PDF_M - 8}); doc.y += 1.5; continue; }
+    if((m = l.match(/^(#{1,3})\s+(.*)$/))){ endPara(); doc.room(30); doc.y += 4; doc.rich(markRuns(m[2]), {size: m[1].length === 1 ? 13 : 11.5, bold: true}); doc.y += 2; continue; }
+    if((m = l.match(/^([-*•]|\d+[.)])\s+(.*)$/))){ endPara(); doc.rich(markRuns(m[2]), {indent: /^\d/.test(m[1]) ? m[1] + '  ' : '•  ', x: PDF_M + 8, width: PDF_W - 2 * PDF_M - 8}); doc.y += 1.5; continue; }
     para.push(l);
   }
   endPara();
@@ -3263,10 +3313,10 @@ async function drlPdf(x, ex = []){
       const r = resOf(q.r, ex);
       doc.room(50); doc.y += 6;
       if(!r){ doc.para('Page no longer there', {size: 12, bold: true, color: '.5 .5 .5'}); continue; }
-      if(resIcon(r) === '🔗'){ doc.para('Link: ' + r.title, {size: 12, bold: true}); doc.para(r.url, {size: 9.5, color: '.1 .3 .7'}); doc.y += 4; continue; }
+      if(resIcon(r) === '🔗'){ doc.para('Link: ' + r.title, {size: 12, bold: true}); doc.para(r.url, {size: 9.5, url: safeUrl(r.url)}); doc.y += 4; continue; }
       doc.para('Page: ' + r.title, {size: 13, bold: true}); doc.y += 3;
       pdfNotes(doc, r.body);
-      for(const l of (r.url ? [{title: r.title, url: r.url}] : []).concat(r.links || [])) if(safeUrl(l.url)) doc.para((l.title || hostOf(l.url)) + ': ' + l.url, {size: 9.5, color: '.1 .3 .7'});
+      for(const l of (r.url ? [{title: r.title, url: r.url}] : []).concat(r.links || [])) if(safeUrl(l.url)) doc.rich([{t: (l.title || hostOf(l.url)) + ': '}, {t: l.url, url: safeUrl(l.url)}], {size: 9.5});
       doc.y += 4;
     }
   }
@@ -7037,7 +7087,7 @@ function showHats(){
     ${canHelp() ?'<button class="btn ghost wide" id="hatHelp">Help for coaches and admins</button>' : ''}
     <p class="hint">A code can join you to a team or club, make you a coach or admin, or link your child: it does whatever it was made for.</p>
     <p class="hint">Each role has its own tabs. Coaches, team admins, club admins, players and parents each see only their own tools.</p>
-    <p class="hint" style="text-align:center">Version 29 Nov 2026, 14:10</p>`,
+    <p class="hint" style="text-align:center">Version 29 Nov 2026, 14:20</p>`,
     el => {
       $$('[data-hat]', el).forEach(b => b.addEventListener('click', () => { const [kind, id] = b.dataset.hat.split('|'); setHat(hs.find(x => x.kind === kind && x.id === id)); }));
       $('#hatJoin', el).addEventListener('click', () => { closeSheet(); showGate(true); });
@@ -7869,7 +7919,7 @@ async function sendSupport(place, topic, msg, email){
   const id = now + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(36).padStart(2, '0')).join('');
   await fb('POST', ':commit', {writes: [{update: {name: DOCNAME('support/' + id), fields: {kind: sv(place.kind), club: sv(place.club), group: sv(place.group),
     name: sv(place.name), who: sv(place.who), topic: sv(topic), msg: sv(msg), email: sv(email), by: sv(uid), at: {integerValue: String(now)}, status: sv('new'),
-    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('29 Nov 2026, 14:10'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
+    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('29 Nov 2026, 14:20'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
     currentDocument: {exists: false}}]});
 }
 // this phone's requests and their answers, newest first
