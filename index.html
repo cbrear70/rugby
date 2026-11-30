@@ -474,6 +474,8 @@ body.romove #edQuick, body.romove #qdBar, body.romove #qdTray{display:none!impor
 /* sheet */
 .backdrop{position:fixed;inset:0 0 var(--tabh,0px) 0;background:rgba(0,0,0,.5);z-index:20}
 .sheet{position:fixed;left:0;right:0;bottom:var(--tabh,0px);z-index:21;max-width:760px;margin:0 auto;background:var(--panel);border-top:1px solid var(--line);border-radius:18px 18px 0 0;padding:6px 16px calc(18px + env(safe-area-inset-bottom,0px));max-height:calc(92% - var(--tabh,0px));overflow-y:auto;animation:up .18s ease-out;display:flex;flex-direction:column;gap:12px}
+.vdbox{display:grid;place-items:center;background:#0E1712;border-radius:12px;overflow:hidden}.vdbox canvas,.vdbox video{display:block;width:auto;max-width:100%;max-height:52vh;aspect-ratio:720/1040}
+.vdbar{height:6px;border-radius:3px;background:var(--line);overflow:hidden}.vdbar i{display:block;height:100%;width:0;background:var(--accent,#2E7A3C)}
 .sheet.overtabs{padding-bottom:18px;border-bottom:1px solid var(--line)}
 @keyframes up{from{transform:translateY(24px);opacity:.4}to{transform:none;opacity:1}}
 @media (prefers-reduced-motion: reduce){.sheet{animation:none}}
@@ -619,6 +621,7 @@ body.romove #edQuick, body.romove #qdBar, body.romove #qdTray{display:none!impor
           <button class="chip" id="edCones">Cones</button>
           <button class="chip" id="edNotes" hidden>Notes</button>
           <button class="chip" id="edState" hidden>Draft</button>
+          <button class="chip" id="edVideo" hidden>Send as a video</button>
           <button class="chip" id="edFit">Whole pitch</button>
           <span class="spacer"></span>
           <span class="hint" id="edHint">Drag a shirt to move it from this frame on; its later runs come too</span>
@@ -3472,6 +3475,118 @@ async function sharePdf(title, make, btn){
   } catch(e){ console.error(e); toast('Could not make the PDF'); if(tab) tab.close(); }
   finally { if(btn){ btn.disabled = false; btn.textContent = label; } }
 }
+/* ---------- AN ANIMATION AS A VIDEO ----------
+   Send as a video: the animation plays once at real speed into a canvas (the pitch and cones drawn once, then each
+   frame's runs, shirts and ball drawn straight onto it), and MediaRecorder records the canvas: MP4 where the phone can
+   make one (iPhone, recent Chrome), WebM otherwise. It records while it plays, so it takes as long as the animation,
+   with a short pause before and after. The canvas shows in the sheet as it records (Safari only records a canvas that's
+   on the page). When it's made: Send (the share sheet) where the browser can share the file, and Save (a download). */
+const VID_W = 720, VID_H = 1040, VID_BAND = 80, VID_FPS = 30, VID_HOLD0 = 600, VID_HOLD1 = 1400;
+const canRecordVideo = () => !!(window.MediaRecorder && HTMLCanvasElement.prototype.captureStream);
+function videoType(){
+  for(const t of ['video/mp4;codecs=avc1.42E01E', 'video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'])
+    if(MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) return t;
+  return '';
+}
+// a frame-drawer for m on a canvas: draw(f) paints frame f (fractional frames move smoothly between them)
+async function videoPainter(m, cv){
+  const g = cv.getContext('2d'), H = VID_H - VID_BAND, box = stillBox(m, VID_W / H), s = VID_W / box[2];
+  const X = x => (x - box[0]) * s, Y = y => VID_BAND + (y - box[1]) * s;
+  const cones = (m.cones || []).map(c => `<g transform="translate(${c.x} ${c.y})"><circle r="1" fill="rgba(0,0,0,.45)"/><circle r=".72" fill="${coneColour(c.c)}" stroke="#fff" stroke-width=".14"/></g>`).join('');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${VID_W}" height="${H}" viewBox="${box.map(v => v.toFixed(2)).join(' ')}" preserveAspectRatio="xMidYMid slice">${pitchLines().replace('<g class="layer"></g>', '').replace(/Barlow,system-ui,/g, 'Arial,Helvetica,')}${cones}</svg>`;
+  const img = new Image(); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  await (img.decode ? img.decode() : new Promise((ok, no) => { img.onload = ok; img.onerror = no; }));
+  // the pitch, cones and the title band, drawn once and copied in each frame
+  const bg = document.createElement('canvas'); bg.width = VID_W; bg.height = VID_H;
+  const b = bg.getContext('2d'); b.fillStyle = '#1B4F27'; b.fillRect(0, 0, VID_W, VID_H); b.drawImage(img, 0, VID_BAND, VID_W, H);
+  b.fillStyle = '#0E1712'; b.fillRect(0, 0, VID_W, VID_BAND);
+  let name = m.name || 'Drill'; b.font = '700 34px Arial, Helvetica, sans-serif'; b.fillStyle = '#fff'; b.textBaseline = 'middle';
+  while(name.length > 4 && b.measureText(name).width > VID_W - 48) name = name.slice(0, -2).trimEnd() + '…';
+  b.fillText(name, 24, VID_BAND / 2);
+  const ids = iconIds(m), L = lastOf(m), shirt = new Path2D(SHIRT), tk = TOK * s;
+  const pts = Object.fromEntries(ids.map(id => [id, [...Array(framesOf(m))].map((_, k) => iconPos(m, id, k))]));
+  const line = (ps, col, w, alpha, dash) => { if(ps.length < 2) return;
+    g.save(); g.globalAlpha = alpha; g.strokeStyle = col; g.lineWidth = w * s; g.lineCap = g.lineJoin = 'round'; g.setLineDash(dash ? [1 * s, .8 * s] : []);
+    g.beginPath(); ps.forEach((p, i) => i ? g.lineTo(X(p[0]), Y(p[1])) : g.moveTo(X(p[0]), Y(p[1]))); g.stroke(); g.restore(); };
+  return f => {
+    f = clamp(f, 0, L);
+    g.drawImage(bg, 0, 0);
+    for(const id of ids){ const col = id === 'ball' ? '#FFFFFF' : moveColor(m, id), ps = pts[id], k = Math.floor(f);
+      line(ps, col, .45, .3, id === 'ball');
+      line(ps.slice(0, k + 1).concat([iconPos(m, id, f)]), col, .55, 1, id === 'ball'); }
+    for(const id of ids){ const p = iconPos(m, id, f), x = X(p[0]), y = Y(p[1]);
+      if(id === 'ball'){
+        g.save(); g.translate(x, y); g.rotate(-35 * Math.PI / 180); g.scale(s, s);
+        g.beginPath(); g.ellipse(0, 0, 1.85, 1.15, 0, 0, Math.PI * 2); g.fillStyle = '#F6F1E4'; g.fill(); g.lineWidth = .22; g.strokeStyle = '#3A2A18'; g.stroke();
+        g.beginPath(); g.moveTo(-1.1, 0); g.lineTo(1.1, 0); g.strokeStyle = '#B8322A'; g.stroke(); g.restore(); continue; }
+      const col = moveColor(m, id), tc = textOn(col), fs = id.length > 1 ? 5.1 : 5.8;
+      g.save(); g.translate(x, y); g.scale(tk, tk);
+      g.fillStyle = col; g.fill(shirt); g.lineWidth = .6; g.lineJoin = 'round'; g.strokeStyle = tc === '#fff' ? 'rgba(255,255,255,.9)' : 'rgba(0,0,0,.6)'; g.stroke(shirt); g.restore();
+      g.font = `700 ${(fs * tk).toFixed(1)}px "Arial Narrow", Arial, Helvetica, sans-serif`; g.fillStyle = tc; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+      g.fillText(id, x, y + (fs > 5.5 ? 3 : 2.8) * tk); g.textAlign = 'start';
+    }
+  };
+}
+// record m once through at real speed; onTick(0..1) as it goes. Resolves to a Blob, or null when cancelled (cancel.stop()).
+async function recordAnim(m, cv, onTick, cancel){
+  const type = videoType(), draw = await videoPainter(m, cv), L = lastOf(m), total = VID_HOLD0 + L * FRAME_MS + VID_HOLD1;
+  draw(0);
+  const stream = cv.captureStream(VID_FPS), rec = new MediaRecorder(stream, Object.assign({videoBitsPerSecond: 3e6}, type ? {mimeType: type} : {}));
+  const chunks = []; rec.ondataavailable = e => { if(e.data && e.data.size) chunks.push(e.data); };
+  return new Promise((ok, no) => {
+    let t0 = 0, raf = 0, dead = false, nudge = 0;
+    const end = keep => { if(dead) return; dead = true; cancelAnimationFrame(raf); clearInterval(nudge);
+      rec.onstop = () => { stream.getTracks().forEach(t => t.stop()); ok(keep && chunks.length ? new Blob(chunks, {type: (rec.mimeType || type || 'video/webm').split(';')[0]}) : null); };
+      try { rec.state !== 'inactive' ? rec.stop() : rec.onstop(); } catch(e){ no(e); } };
+    cancel.stop = () => end(false);
+    rec.onerror = e => { if(!dead){ dead = true; cancelAnimationFrame(raf); clearInterval(nudge); no(e.error || new Error('Recording failed')); } };
+    const tick = now => { if(dead) return;
+      const t = now - t0; draw((t - VID_HOLD0) / FRAME_MS); onTick && onTick(Math.min(1, t / total));
+      if(t >= total) return end(true);
+      raf = requestAnimationFrame(tick); };
+    // some browsers only send a canvas frame when it changes: during the pauses the frame is redrawn as it is
+    nudge = setInterval(() => { const tr = stream.getVideoTracks()[0]; if(tr && tr.requestFrame) tr.requestFrame(); }, 1000 / VID_FPS);
+    rec.start(1000);
+    requestAnimationFrame(now => { t0 = now; tick(now); });
+  });
+}
+// the sheet: records, then offers Send / Save
+function videoSheet(m){
+  if(!canRecordVideo()) return toast('This browser can’t make videos');
+  if(!iconIds(m).length) return toast('Add some players first');
+  stopPlay();
+  const secsLong = Math.ceil((VID_HOLD0 + lastOf(m) * FRAME_MS + VID_HOLD1) / 1000);
+  const cancel = {}; let url = '', done = false;
+  openSheet(`<div class="eyebrow">Send as a video</div><h2>${esc(m.name)}</h2>
+    <p class="muted" id="vdMsg">Recording at real speed, about ${secsLong} seconds. Keep this screen open until it finishes.</p>
+    <div class="vdbox"><canvas id="vdCv" width="${VID_W}" height="${VID_H}" aria-label="The video being recorded"></canvas></div>
+    <div class="vdbar" aria-hidden="true"><i id="vdBar"></i></div>
+    <div class="row-btns" id="vdBtns"><button class="btn ghost" id="vdCancel">Cancel</button></div>`, async el => {
+    const msg = $('#vdMsg', el), bar = $('#vdBar', el), btns = $('#vdBtns', el), cv = $('#vdCv', el);
+    $('#vdCancel', el).addEventListener('click', closeSheet);
+    // a hidden page stops drawing, so the video would freeze: stop and say why
+    const hide = () => { if(document.visibilityState === 'hidden' && cancel.stop && !done){ cancel.stop(); toast('Recording stopped: keep the app open while it records'); closeSheet(); } };
+    document.addEventListener('visibilitychange', hide);
+    try {
+      const blob = await recordAnim(m, cv, p => { bar.style.width = (p * 100).toFixed(1) + '%'; }, cancel);
+      done = true; document.removeEventListener('visibilitychange', hide);
+      if(!blob || sheetEl.hidden || !el.contains(cv)) return;
+      const ext = /mp4/.test(blob.type) ? 'mp4' : 'webm', name = (m.name || 'drill').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() + '.' + ext;
+      const file = new File([blob], name, {type: blob.type}); url = URL.createObjectURL(file);
+      const share = !INFRAME && navigator.canShare && navigator.canShare({files: [file]});
+      cv.replaceWith(Object.assign(document.createElement('video'), {src: url, controls: true, playsInline: true, muted: true, loop: true, autoplay: true}));
+      bar.parentNode.remove();
+      msg.textContent = window.RTP_APP && !share ? 'Made. Sending videos from the phone app isn’t ready yet: open the app in Safari or Chrome to send it.'
+        : `Made (${(blob.size / 1048576).toFixed(1)} MB, ${ext.toUpperCase()}). ${share ? 'Send it to WhatsApp, email and more, or save it.' : 'Save it, then send it from your downloads.'}`;
+      btns.innerHTML = `${share ? '<button class="btn" id="vdSend">Send</button>' : ''}${window.RTP_APP && !share ? '' : `<button class="btn${share ? ' ghost' : ''}" id="vdSave">Save</button>`}<button class="btn ghost" data-close>Done</button>`;
+      $$('[data-close]', btns).forEach(b => b.addEventListener('click', closeSheet));
+      const sb = $('#vdSend', btns); if(sb) sb.addEventListener('click', async () => {
+        try { await navigator.share({files: [file], title: m.name}); } catch(e){ if(e.name !== 'AbortError'){ console.error(e); toast('Could not share the video: try Save'); } } });
+      const vb = $('#vdSave', btns); if(vb) vb.addEventListener('click', () => {
+        const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); toast('Video saved'); });
+    } catch(e){ console.error(e); done = true; document.removeEventListener('visibilitychange', hide); if(!sheetEl.hidden) msg.textContent = 'Could not make the video on this phone.'; }
+  }, () => { if(!done && cancel.stop) cancel.stop(); done = true; if(url) setTimeout(() => URL.revokeObjectURL(url), 60000); });
+}
 /* The drill editor: name, classification, usual time, series (and where in it), age groups, notes, and its animations,
    pages and links (picked from the shelves, or made new from here). w is the copy being changed, kept while a page or
    animation is made from the editor. */
@@ -4161,6 +4276,7 @@ function renderEditor(){
   eb.setAttribute('aria-label', roMove(m) ? 'Edit this animation' : 'Stop editing');
   const nt = $('#edNotes'), hasNotes = !!((m.page || '').trim() || (m.links || []).length); nt.hidden = !hasNotes && roMove(m);
   nt.textContent = hasNotes ? `Notes${(m.links || []).length ? ' · ' + m.links.length + ' link' + (m.links.length > 1 ? 's' : '') : ''}` : '+ Notes'; nt.classList.toggle('on', hasNotes);
+  $('#edVideo').hidden = !canRecordVideo() || !iconIds(m).length;
   const st = $('#edState'); st.hidden = !syncing() || !!m.peek;
   st.textContent = curated() ? (!m.draft ? 'Make my copy' : !m.prop ? 'Draft · propose' : m.prop.status === 'returned' ? 'Sent back' : propChanged(m) ? 'Send changes' : 'Waiting') : m.draft ? 'Draft · share' : 'Shared';
   st.classList.toggle('on', !!m.draft);
@@ -4331,6 +4447,7 @@ function editDrillNotes(m){
     if(v.links.length) m.links = v.links; else delete m.links;
     save(); renderEditor(); toast('Notes saved'); });
 }
+$('#edVideo').addEventListener('click', () => { const m = curMove(); if(m) videoSheet(m); });
 $('#edNotes').addEventListener('click', () => { const m = curMove(); if(!m) return;
   if(!(m.page || '').trim() && !(m.links || []).length && !roMove(m)) return editDrillNotes(m);
   showNotes({title: m.name, body: m.page, links: m.links, eyebrow: 'Drill notes'}, {onEdit: roMove(m) ? null : () => editDrillNotes(m)}); });
@@ -7426,7 +7543,7 @@ function showHats(){
     ${canHelp() ?'<button class="btn ghost wide" id="hatHelp">Help for coaches and admins</button>' : ''}
     <p class="hint">A code can join you to a team or club, make you a coach or admin, or link your child: it does whatever it was made for.</p>
     <p class="hint">Each role has its own tabs. Coaches, team admins, club admins, players and parents each see only their own tools.</p>
-    <p class="hint" style="text-align:center">Version 30 Nov 2026, 13:28</p>`,
+    <p class="hint" style="text-align:center">Version 30 Nov 2026, 13:43</p>`,
     el => {
       $$('[data-hat]', el).forEach(b => b.addEventListener('click', () => { const [kind, id] = b.dataset.hat.split('|'); setHat(hs.find(x => x.kind === kind && x.id === id)); }));
       $('#hatJoin', el).addEventListener('click', () => { closeSheet(); showGate(true); });
@@ -8266,7 +8383,7 @@ async function sendSupport(place, topic, msg, email){
   const id = now + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(36).padStart(2, '0')).join('');
   await fb('POST', ':commit', {writes: [{update: {name: DOCNAME('support/' + id), fields: {kind: sv(place.kind), club: sv(place.club), group: sv(place.group),
     name: sv(place.name), who: sv(place.who), topic: sv(topic), msg: sv(msg), email: sv(email), by: sv(uid), at: {integerValue: String(now)}, status: sv('new'),
-    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('30 Nov 2026, 13:28'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
+    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('30 Nov 2026, 13:43'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
     currentDocument: {exists: false}}]});
 }
 // this phone's requests and their answers, newest first
