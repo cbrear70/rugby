@@ -120,7 +120,7 @@ input,select,textarea{width:100%;background:var(--panel2);color:var(--ink);borde
     <p class="hint">Codes are 10 letters or digits; capitals, spaces and dashes are sorted out for you. Random codes leave out I, O, 0 and 1 so they're easy to read out. Changing a join code copies the team's teams and moves to the new code and deletes the old one; coaches are asked for the new code on their next sync and keep everything. Changing a send code moves any waiting moves across; phones pick up the new send code on their next sync.</p>
     </section>
   </div>
-  <p class="hint" style="text-align:center">Version 29 Nov 2026, 20:14</p>
+  <p class="hint" style="text-align:center">Version 30 Nov 2026, 09:13</p>
 </main>
 <script>
 (() => {
@@ -198,9 +198,23 @@ function billState(pu){
     : now <= pu + GRACE ? `<b class="err">Ended ${dayName(pu)}.</b> Coaches are warned; read only from ${dayName(pu + GRACE)}.`
     : `<b class="err">Read only since ${dayName(pu + GRACE)}</b> (ended ${dayName(pu)}). Nothing can be changed until it's renewed.`;
 }
-const billHtml = pu => `<div class="field"><div class="field-label">Subscription</div>
+// asked: when an open "ask to extend" request was sent for it (0 = none)
+const billHtml = (pu, asked) => `<div class="field"><div class="field-label">Subscription</div>
   <div class="row"><input type="date" data-bdate value="${pu ? isoDay(pu) : ''}" aria-label="Paid until"><button class="btn ghost sm" data-bsave>Save paid-until date</button>${pu ? '<button class="btn ghost sm" data-bclear>Not billed</button>' : ''}</div>
-  <p class="hint">${billState(pu)}</p></div>`;
+  <p class="hint">${billState(pu)}${asked ? ` <b class="err">Extension requested ${supWhen(asked)}</b> (Support tab).` : ''}</p></div>`;
+// open "ask to extend" requests: {'club:<id>' or 'team:<code>': when asked}
+async function renewAsks(){
+  const out = {};
+  try {
+    const r = await fb('POST', ':runQuery', {structuredQuery: {from: [{collectionId: 'support'}], where: {fieldFilter: {field: {fieldPath: 'topic'}, op: 'EQUAL', value: str('renewal')}}}}) || [];
+    for(const x of r) if(x.document){ const f = x.document.fields || {}; if(f.status?.stringValue === 'done') continue;
+      const k = f.kind?.stringValue === 'club' ? 'club:' + f.club?.stringValue : 'team:' + f.group?.stringValue, at = +(f.at?.integerValue || 0);
+      out[k] = Math.max(out[k] || 0, at); }
+  } catch(e){}
+  return out;
+}
+// a year on from the paid-until date (or from today, if that has passed), to the end of that day
+function yearOn(pu){ const d = new Date(Math.max(pu || 0, Date.now())); d.setFullYear(d.getFullYear() + 1); d.setHours(23, 59, 59, 0); return d.getTime(); }
 // wires up billHtml in el: doc is clubs/<id> or groups/<code>; done() reloads the page
 function billWire(el, doc, label, done){
   const save = async (pu, msg) => {
@@ -224,7 +238,7 @@ async function clubNames(){ const out = {}; for(const d of await list('/clubs').
 async function loadClubs(){
   const box = $('#clubs'); box.innerHTML = '<p class="muted">Loading clubs…</p>';
   try {
-    const clubs = await list('/clubs'), groups = await list('/groups');
+    const clubs = await list('/clubs'), groups = await list('/groups'), asks = await renewAsks();
     const name = d => d.fields?.name?.stringValue || '(no name)';
     const sel = $('#nClub'); sel.innerHTML = '<option value="">No club</option>' + clubs.map(c => `<option value="${idOf(c)}">${esc(name(c))}</option>`).join('');
     box.innerHTML = clubs.length ? '' : '<p class="muted">No clubs yet.</p>';
@@ -238,7 +252,7 @@ async function loadClubs(){
         ${free.length ? `<div class="row"><select data-addsel style="flex:1">${free.map(g => `<option value="${idOf(g)}">${esc(name(g))}</option>`).join('')}</select><button class="btn ghost" data-add>Add a team</button></div>` : ''}
         <div class="field"><div class="field-label">Club admins · ${admins.length}</div>${admins.length ? `<table class="members"><tbody>${admins.map(m => `<tr><td>${esc(m.fields?.who?.stringValue || '(no name)')}<small>${m.fields?.device?.stringValue ? esc(m.fields.device.stringValue) + ' · ' : ''}ID ${esc(idOf(m).slice(0, 8))} · joined ${when(m.fields?.at?.integerValue)}</small></td><td><button class="btn ghost sm" data-crm="${idOf(m)}">Remove</button></td></tr>`).join('')}</tbody></table>` : '<p class="hint">None yet.</p>'}
           <p class="hint">Parents who joined with the club code: ${members.length - admins.length}. On an iPhone, Safari and the home-screen app are listed separately.</p></div>
-        ${billHtml(+(c.fields?.paidUntil?.integerValue || 0))}
+        ${billHtml(+(c.fields?.paidUntil?.integerValue || 0), asks['club:' + id])}
         <div class="row"><button class="btn" data-cinv>Invite club admin</button><button class="btn ghost" data-cren>Rename</button><button class="btn danger" data-cdel>Delete club</button></div>`;
       const run = async fn => { el.querySelectorAll('button').forEach(b => b.disabled = true); try { await fn(); } catch(e){ status(e.message, 'err'); } await loadClubs(); load(); };
       billWire(el, 'clubs/' + id, name(c), loadClubs);
@@ -316,7 +330,7 @@ async function load(){
   loadSwitches(); loadActivate();
   const keepMsg = $('#status').textContent; if(!keepMsg) status('Loading teams…');
   try {
-    const docs = await list('/groups'), box = $('#groups'), boxesByGroup = {}, clubs = await clubNames();
+    const docs = await list('/groups'), box = $('#groups'), boxesByGroup = {}, clubs = await clubNames(), asks = await renewAsks();
     for(const m of await list('/mailboxes').catch(() => [])){ const g = m.fields?.group?.stringValue; if(g) (boxesByGroup[g] = boxesByGroup[g] || []).push(idOf(m)); }
     $('#gCount').textContent = `Teams · ${docs.length}`;
     box.innerHTML = docs.length ? '' : '<p class="muted">No teams yet.</p>';
@@ -331,7 +345,7 @@ async function load(){
         <label class="sw"><input type="checkbox" data-adult${adult ? ' checked' : ''}> Adult positions: tight head, openside, inside centre… (off: junior positions: prop, back row, centre, wing)</label>
         <div class="codes"><span>Join code</span><b>${fmt(code)}</b><span>Send code</span><b>${mail ? fmt(mail) : '<span class="muted" style="font:inherit;letter-spacing:0;text-transform:none">made on the first sync</span>'}</b></div>
         ${was.length ? `<p class="hint">Previous join codes: ${was.map(fmt).join(', ')}</p>` : ''}
-        ${f.club?.stringValue ? `<p class="hint">Club: ${esc(clubs[f.club.stringValue] || 'missing club')} (billed through the club, on the Clubs tab)</p>` : billHtml(+(f.paidUntil?.integerValue || 0))}
+        ${f.club?.stringValue ? `<p class="hint">Club: ${esc(clubs[f.club.stringValue] || 'missing club')} (billed through the club, on the Clubs tab)</p>` : billHtml(+(f.paidUntil?.integerValue || 0), asks['team:' + code])}
         <details class="members" data-members><summary>People · checking…</summary><div class="mlist"></div></details>
         ${mail ? `<p class="hint" data-inbox>Inbox: checking…</p><div class="row" data-fix hidden><button class="btn" data-a="repair">Repair inbox</button></div>` : ''}
         ${(boxesByGroup[code] || []).filter(b => b !== mail).map(b => `<p class="hint err" data-stray="${esc(b)}">Send code ${fmt(b)} also leads to this team, but its coaches look in ${mail ? fmt(mail) : 'no inbox'}, so moves sent to ${fmt(b)} never reach them. Checking…</p>
@@ -551,7 +565,7 @@ $('#create').addEventListener('click', async () => {
 });
 tidy($('#nCode'));
 // support requests (support/<id>): newest first, safeguarding ones on top; answer, close or reopen
-const SUP_TOPICS = {bug: 'Something isn’t working', howto: 'How do I…', safeguarding: 'Safeguarding or data protection', billing: 'Billing', idea: 'Idea or request'};
+const SUP_TOPICS = {bug: 'Something isn’t working', howto: 'How do I…', safeguarding: 'Safeguarding or data protection', billing: 'Billing', renewal: 'Ask to extend the subscription', idea: 'Idea or request'};
 const supWhen = t => t ? new Date(t).toLocaleString('en-GB', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}) : '';
 async function loadSupport(){
   const box = $('#support'); box.innerHTML = '<p class="muted">Loading…</p>';
@@ -561,7 +575,9 @@ async function loadSupport(){
         at: +g('at') || 0, status: g('status'), role: g('role'), version: g('version'), device: g('device'), ua: g('ua'), reply: g('reply'), repliedAt: +g('repliedAt') || 0}; });
     const open = all.filter(r => r.status !== 'done');
     $('#supCnt').textContent = open.length ? ` · ${open.length}` : '';
-    const rs = ($('#supAll').checked ? all : open).sort((a, b) => (b.topic === 'safeguarding' && b.status !== 'done') - (a.topic === 'safeguarding' && a.status !== 'done') || b.at - a.at);
+    // open safeguarding requests first, then open requests to extend a subscription, then newest first
+    const rank = r => r.status === 'done' ? 0 : r.topic === 'safeguarding' ? 2 : r.topic === 'renewal' ? 1 : 0;
+    const rs = ($('#supAll').checked ? all : open).sort((a, b) => rank(b) - rank(a) || b.at - a.at);
     box.innerHTML = rs.length ? '' : `<p class="muted">${all.length ? 'No open requests.' : 'No requests yet.'}</p>`;
     for(const r of rs){
       const el = document.createElement('section'), hot = r.topic === 'safeguarding' && r.status !== 'done';
@@ -572,6 +588,9 @@ async function loadSupport(){
         <p class="hint">${esc(r.who || 'No name')} · ${esc(r.role)} · ${esc(r.email)}</p>
         <p class="smsg">${esc(r.msg)}</p>
         <p class="sdiag">${r.kind === 'club' ? 'Club ' + esc(r.club) : 'Team join code ' + esc(fmt(r.group))} · phone ID ${esc(r.by.slice(0, 8))} (full: ${esc(r.by)}) · ${esc(r.device)} · version ${esc(r.version)}<br>${esc(r.ua)}</p>
+        ${r.topic === 'renewal' && r.status !== 'done' ? `<div class="field"><div class="field-label">Subscription</div><p class="hint" data-rnow>Checking…</p>
+          <div class="row"><button class="btn" data-ext1 disabled>Extend 1 year</button><input type="date" data-extd style="width:auto" aria-label="Extend to"><button class="btn ghost" data-extto disabled>Extend to this date</button></div>
+          <p class="hint">Either one sets the paid-until date, answers them (with anything you’ve written below added on) and closes the request.</p></div>` : ''}
         ${r.reply ? `<p class="hint">Your answer, ${supWhen(r.repliedAt)}:</p><p class="smsg">${esc(r.reply)}</p>` : ''}
         <div class="field"><label class="field-label">${r.reply ? 'Change your answer' : 'Answer (shown in their app)'}</label><textarea rows="4" data-ans>${esc(r.reply)}</textarea></div>
         <div class="row"><button class="btn" data-s="answer">Save answer</button>
@@ -585,9 +604,33 @@ async function loadSupport(){
         try { await fb('PATCH', `/support/${r.id}?${Object.keys(fields).map(f => 'updateMask.fieldPaths=' + f).join('&')}`, {fields}); status(k === 'answer' ? 'Answer saved. It shows in their app.' : k === 'done' ? 'Closed.' : 'Reopened.', 'ok'); loadSupport(); }
         catch(e){ b.disabled = false; status(e.message, 'err'); }
       }));
+      if(r.topic === 'renewal' && r.status !== 'done') wireRenewal(el, r);
       box.appendChild(el);
     }
   } catch(e){ box.innerHTML = ''; status(e.message, 'err'); }
+}
+// an open request to extend: show the club's (or team's) paid-until date, and extend it in one go
+async function wireRenewal(el, r){
+  const doc = r.kind === 'club' ? 'clubs/' + r.club : 'groups/' + r.group, now = el.querySelector('[data-rnow]'), date = el.querySelector('[data-extd]');
+  let d = null; try { d = await fb('GET', '/' + doc); } catch(e){ now.textContent = 'Could not read it: ' + e.message; return; }
+  if(!d){ now.textContent = r.kind === 'club' ? 'That club no longer exists.' : 'That team no longer exists.'; return; }
+  if(r.kind === 'team' && d.fields?.club?.stringValue){ now.textContent = 'That team is now in a club: it’s billed through the club, on the Clubs tab.'; return; }
+  const pu = +(d.fields?.paidUntil?.integerValue || 0);
+  now.innerHTML = billState(pu); date.value = isoDay(yearOn(pu)); date.min = isoDay(Date.now());
+  const go = async to => {
+    if(!to || to < Date.now()) return status('Pick a date from today on.', 'err');
+    const extra = el.querySelector('[data-ans]').value.trim(), reply = `Extended: paid up to ${dayName(to)}.` + (extra ? '\n\n' + extra : '');
+    el.querySelectorAll('button').forEach(b => b.disabled = true);
+    try {
+      await commit([{update: {name: NAME(doc), fields: {paidUntil: {integerValue: String(to)}}}, updateMask: {fieldPaths: ['paidUntil']}, currentDocument: {exists: true}},
+        {update: {name: NAME('support/' + r.id), fields: {reply: str(reply), repliedAt: {integerValue: String(Date.now())}, status: str('done')}}, updateMask: {fieldPaths: ['reply', 'repliedAt', 'status']}, currentDocument: {exists: true}}]);
+      status(`${r.name}: paid up to ${dayName(to)}. They’ve been answered and the request is closed.`, 'ok');
+    } catch(e){ status(e.message, 'err'); }
+    loadSupport();
+  };
+  el.querySelector('[data-ext1]').addEventListener('click', () => go(yearOn(pu)));
+  el.querySelector('[data-extto]').addEventListener('click', () => go(date.value ? new Date(date.value + 'T23:59:59').getTime() : 0));
+  el.querySelector('[data-ext1]').disabled = el.querySelector('[data-extto]').disabled = false;
 }
 $('#supReload').addEventListener('click', loadSupport);
 $('#supAll').addEventListener('change', loadSupport);

@@ -341,7 +341,8 @@ body.romove #edPlayers, body.romove #edBanner, body.romove #edPasses, body.romov
 .sreq .stag{font:700 11px/1 var(--body);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 .sreq .stag.open{color:var(--accent)}
 .sreq p{margin:4px 0;white-space:pre-wrap}
-.sreq .sreply{margin-top:6px;padding:8px 10px;border-left:3px solid var(--accent);background:var(--panel2);border-radius:0 8px 8px 0;white-space:pre-wrap}
+#billCard .err{color:#FFB4A6;font-weight:600} #billCard p{margin:2px 0} #billCard .btn{margin-top:6px}
+.sreq .sreply, #billCard .sreply{margin-top:6px;padding:8px 10px;border-left:3px solid var(--accent);background:var(--panel2);border-radius:0 8px 8px 0;white-space:pre-wrap}
 .warnbox{padding:10px 12px;border-radius:10px;border:1px solid color-mix(in srgb,var(--danger) 55%,var(--line));font-size:14px}
 .mem>div,.mem>.memlink{flex:1;min-width:0}.mem>.selstack{flex:none;display:flex;flex-direction:column;gap:4px;width:42%;max-width:190px}.selstack select{width:100%}.plpick{background:none;border:0;padding:6px 0;color:var(--ink);font:600 15px/1.2 var(--body);text-align:left;cursor:pointer;text-decoration:underline dotted var(--muted);text-underline-offset:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.memlink{text-align:left;background:none;border:0;padding:0;color:inherit;font:inherit;cursor:pointer}.memlink small u{text-decoration-color:var(--muted)}.mem b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mem small{display:block;color:var(--muted);font-size:12px}
 .noshirt{flex:none;width:28px}
@@ -422,6 +423,8 @@ body.romove #edPlayers, body.romove #edBanner, body.romove #edPasses, body.romov
 .banner span{flex:1}
 .banner .chip{background:rgba(0,0,0,.15);border-color:rgba(0,0,0,.25);color:var(--accent-ink)}
 .banner.lapsed{background:var(--danger);color:#fff}
+.banner #billAct{flex:none;display:flex;gap:6px;align-items:center}
+.banner.lapsed .chip{color:#fff;border-color:rgba(255,255,255,.4)}
 .sync-banner{width:100%;border:0;text-align:left;font-family:inherit;cursor:pointer}
 .sync-banner b{flex:none;padding:4px 10px;border-radius:999px;background:rgba(0,0,0,.15)}
 .transport{display:flex;align-items:center;gap:6px;padding:8px 12px;border-top:1px solid var(--line);background:var(--panel)}
@@ -549,7 +552,7 @@ body.romove #edQuick, body.romove #qdBar, body.romove #qdTray{display:none!impor
       <i class="dot-badge"></i>
     </button>
   </header>
-  <div class="banner" id="billBanner" role="status" hidden><span id="billText"></span></div>
+  <div class="banner" id="billBanner" role="status" hidden><span id="billText"></span><span id="billAct"></span></div>
   <button type="button" class="banner sync-banner" id="syncBanner" hidden><span id="syncBannerText" role="status"></span><b>Choose</b></button>
 
   <main>
@@ -1954,8 +1957,13 @@ async function refreshClubLib(){
   const pass = z.club + ':' + z.group;
   if(z.clubPass !== pass){ const me = tokenUid(await fbToken());
     await fb('POST', ':commit', {writes:[{update:{name: DOCNAME(`clubs/${z.club}/trainers/${me}`), fields:{g:{stringValue: z.group}}}}]}); z.clubPass = pass; }
-  const out = {moves: [], pages: [], sessions: [], drills: []};
-  for(const d of await listDocs(`/clubs/${z.club}/library`)){ let j; try { j = JSON.parse(d.fields.json.stringValue); } catch(e){ continue; }
+  const out = {moves: [], pages: [], sessions: [], drills: []}, was = {};
+  // items not read this time come from the copy the phone has (by document id), or are read one by one
+  for(const k of ['moves', 'pages', 'sessions', 'drills']) for(const x of (z.clubLib && z.clubLib[k]) || []) was[libDocId(x)] = x;
+  for(const d of await seenList(z, 'clubLib', `clubs/${z.club}`, 'library', true)){ let j;
+    if(!(d.fields && d.fields.json) && was[idOf(d)]){ j = was[idOf(d)]; if(isDrill(j)) out.moves.push(j); else if(isRes(j)) out.pages.push(j); else if(isSes(j)) out.sessions.push(j); else if(isDrl(j)) out.drills.push(j); continue; }
+    const f = d.fields && d.fields.json ? d.fields : ((await fb('GET', `/clubs/${z.club}/library/${idOf(d)}`)) || {}).fields;
+    try { j = JSON.parse(f.json.stringValue); } catch(e){ continue; }
     j.club = true; if(isDrill(j)) out.moves.push(j); else if(isRes(j)) out.pages.push(j); else if(isSes(j)) out.sessions.push(j); else if(isDrl(j)) out.drills.push(j); }
   z.clubLib = out; save();
 }
@@ -2754,7 +2762,10 @@ const propDoc = id => `groups/${S.sync.group}/drafts/${id}`;
    draft until it's proposed). z.draftBase holds each one's hash at the last sync, to tell a change made on this phone
    from one made on another. Changed on both: the other phone's version is kept as well, as "(other phone)". */
 const draftJson = m => { const mm = Object.assign({}, m); for(const k of ['draft', 'peek', 'localOnly', 'app', 'club']) delete mm[k]; return JSON.stringify(mm); };
-async function syncMyDrafts(){
+// quick: a sync sending edits; it skips reading the drafts back (a read each) when none has changed on this phone
+async function syncMyDrafts(quick){
+  if(quick){ const b = S.sync.draftBase || {}, mine = [...S.moves, ...pages(), ...sessions(), ...drls(), ...planDrafts()].filter(m => m.draft && !m.peek && isLib(m));
+    if(mine.length === Object.keys(b).length && mine.every(m => b[m.id] === hashStr(draftJson(m)))) return; }
   const z = S.sync, me = await myPersonId(z), base = z.draftBase || {}, eq =(f, v) => ({fieldFilter:{field:{fieldPath: f}, op: 'EQUAL', value:{stringValue: v}}});
   const r = await fb('POST', `/groups/${z.group}:runQuery`, {structuredQuery:{from:[{collectionId: 'drafts'}], where:{compositeFilter:{op: 'AND', filters:[eq('by', me), eq('status', 'draft')]}}}});
   const remote = {}; for(const x of r || []) if(x.document){ const f = x.document.fields || {}; if(f.json) remote[x.document.name.split('/').pop()] = f.json.stringValue; }
@@ -4867,16 +4878,85 @@ async function fetchGroup(code){
    one across (a library editor for drills, any coach for plans), the old copy in items is used. Each item read says
    where it came from (src), so a write knows whether the new home already has it. */
 const ITEM_HOME = id => LIB_ID.test(id) ? 'training' : id.startsWith('pl_') ? 'plans' : 'items';
-async function listItems(code){
+/* Reading costs one Firestore read per document, so the phone doesn't read whole collections each time.
+   The team's items: the phone keeps a fingerprint of each (z.itemSeen: its hash and update time, not the contents, which
+   the phone has already) and asks only for documents whose "at" is later than its last look, less SLACK_MS for phones
+   whose clocks run behind. Items are never deleted (only marked deleted, with a new "at"), so nothing is missed that
+   way. Contents it needs and hasn't got (an item to take in that it only has the fingerprint of) are read one by one.
+   It reads everything again on a tap of Sync, on a retry, and every FULL_MS. ITEM_CACHE holds this session's copy. */
+let ITEM_CACHE = null;
+const FULL_MS = 3 * 86400e3, SLACK_MS = 60 * 60e3;
+const idOf = d => d.name.split('/').pop();
+async function changedDocs(parent, col, since){
+  const j = await fb('POST', `/${parent}:runQuery`, {structuredQuery:{from:[{collectionId: col}],
+    where:{fieldFilter:{field:{fieldPath: 'at'}, op: 'GREATER_THAN', value:{integerValue: String(Math.max(0, Math.floor(since)))}}}}});
+  return (j || []).filter(r => r.document).map(r => r.document);
+}
+async function countDocs(parent, col){
+  const j = await fb('POST', `/${parent}:runAggregationQuery`, {structuredAggregationQuery:{structuredQuery:{from:[{collectionId: col}]}, aggregations:[{alias: 'n', count:{}}]}});
+  const r = (j || []).find(x => x.result); return +(r && r.result.aggregateFields && r.result.aggregateFields.n.integerValue || 0);
+}
+// the saved fingerprints, as this session's cache (records without json: the contents are read when needed)
+function itemsFromSeen(z, code, cols){
+  const s = z.itemSeen; if(!s || s.group !== code || s.cols.join() !== cols.join()) return null;
+  const docs = {};
+  for(const col in s.docs){ docs[col] = {}; for(const id in s.docs[col]){ const [h, u, del, kind, teamId, by] = s.docs[col][id];
+    docs[col][id] = {kind, teamId, h, deleted: !!del, by, updateTime: u, src: col}; } }
+  return {group: code, cols, fullAt: s.fullAt, since: s.since, docs};
+}
+function saveItemSeen(z, c){
+  const docs = {}; for(const col in c.docs){ docs[col] = {}; for(const id in c.docs[col]){ const r = c.docs[col][id]; docs[col][id] = [r.h, r.updateTime, r.deleted ? 1 : 0, r.kind || '', r.teamId || '', r.by || '']; } }
+  z.itemSeen = {group: c.group, cols: c.cols, fullAt: c.fullAt, since: c.since, docs};
+}
+async function listItems(code, full){
+  const z = S.sync, cols = isGuest() ? ['training', 'plans'] : ['items', 'training', 'plans'], start = Date.now();
+  const rec = (d, col) => { const f = d.fields||{}, json = f.json ? f.json.stringValue : '';
+    return {kind: f.kind && f.kind.stringValue, teamId: f.teamId && f.teamId.stringValue, json, h: hashStr(json), deleted: !!(f.deleted && f.deleted.booleanValue), by: f.by ? f.by.stringValue : '', updateTime: d.updateTime, src: col}; };
+  let c = ITEM_CACHE && ITEM_CACHE.group === code ? ITEM_CACHE : itemsFromSeen(z, code, cols);
+  if(full || !c || c.group !== code || c.cols.join() !== cols.join() || start - c.fullAt > FULL_MS){
+    c = {group: code, cols, fullAt: start, since: start, docs: {}};
+    for(const col of cols){
+      // the new homes: a phone whose rules don't reach them yet just keeps using items
+      let docs; try { docs = await listDocs(`/groups/${code}/${col}`); } catch(e){ if(col === 'items' || e.status !== 403) throw e; continue; }
+      c.docs[col] = {}; for(const d of docs) c.docs[col][d.name.split('/').pop()] = rec(d, col);
+    }
+  } else {
+    for(const col in c.docs) for(const d of await changedDocs(`groups/${code}`, col, c.since - SLACK_MS)) c.docs[col][d.name.split('/').pop()] = rec(d, col);
+    c.since = start;
+  }
+  ITEM_CACHE = c; saveItemSeen(z, c);
   const out = {};
-  const read = async col => { const docs = await listDocs(`/groups/${code}/${col}`);
-    for(const d of docs){ const f = d.fields||{}, id = d.name.split('/').pop();
-      if(col !== 'items' && ITEM_HOME(id) !== col) continue;
-      out[id] = {kind: f.kind && f.kind.stringValue, teamId: f.teamId && f.teamId.stringValue, json: f.json ? f.json.stringValue : '', deleted: !!(f.deleted && f.deleted.booleanValue), by: f.by ? f.by.stringValue : '', updateTime: d.updateTime, src: col}; } };
-  if(!isGuest()) await read('items');
-  // the new homes win over the old copies; a phone whose rules don't reach them yet just keeps using items
-  for(const col of ['training', 'plans']) await read(col).catch(e => { if(e.status !== 403) throw e; });
+  // the new homes win over the old copies in items
+  for(const col of cols) for(const id in c.docs[col] || {}){ if(col !== 'items' && ITEM_HOME(id) !== col) continue; out[id] = Object.assign({}, c.docs[col][id]); }
   return out;
+}
+/* Other collections (fixtures, availability, the register, squads, sheets, shared drills, the club library): the
+   phone keeps what it last read (z.lists[key]; with lean, a hash in place of the json, which the caller has already)
+   and after that reads only documents with a later "at", plus a count (one read) to notice any deleted, which reads
+   the whole collection again. Returns documents as the REST API gives them; lean ones not read this time have h, not
+   fields.json. Every write to these collections sets "at". */
+async function seenList(z, key, parent, col, lean){
+  const L = z.lists || (z.lists = {}), start = Date.now(), path = `/${parent}/${col}`;
+  let c = L[key];
+  const keep = d => { const f = Object.assign({}, d.fields || {}), x = {u: d.updateTime};
+    if(lean && f.json){ x.h = hashStr(f.json.stringValue); delete f.json; } x.f = f; return x; };
+  const out = fresh => Object.keys(c.docs).map(id => fresh[id] || {name: path.slice(1) + '/' + id, fields: c.docs[id].f, updateTime: c.docs[id].u, h: c.docs[id].h});
+  if(!c || c.parent !== parent || start - c.fullAt > FULL_MS){
+    const docs = await listDocs(path), fresh = {}; c = L[key] = {parent, since: start, fullAt: start, docs: {}};
+    for(const d of docs){ c.docs[idOf(d)] = keep(d); fresh[idOf(d)] = d; } return out(fresh);
+  }
+  const fresh = {}; for(const d of await changedDocs(parent, col, c.since - SLACK_MS)){ c.docs[idOf(d)] = keep(d); fresh[idOf(d)] = d; }
+  if(await countDocs(parent, col) !== Object.keys(c.docs).length){ delete L[key]; return seenList(z, key, parent, col, lean); }
+  c.since = start; return out(fresh);
+}
+// this phone deleted these documents itself: drop them from what it last read, so the count still matches
+const seenGone = (z, key, ids) => { const c = z.lists && z.lists[key]; if(c) for(const id of ids) delete c.docs[id]; };
+// read the contents of remote items this sync needs and has only a fingerprint of
+async function fillItems(code, remote, ids){
+  for(const id of ids){ const R = remote[id]; if(!R || R.deleted || R.json != null) continue;
+    const d = await fb('GET', `/groups/${code}/${R.src}/${id}`); const f = d && d.fields || {};
+    R.json = f.json ? f.json.stringValue : ''; R.h = hashStr(R.json); R.updateTime = d ? d.updateTime : R.updateTime;
+    const cr = ITEM_CACHE && ITEM_CACHE.docs[R.src] && ITEM_CACHE.docs[R.src][id]; if(cr) Object.assign(cr, {json: R.json, h: R.h, updateTime: R.updateTime}); }
 }
 // Items: 't_<teamId>' is a team without moves; 'mv_<moveId>' is a move in the group's shared library; 'pl_<eventId>'
 // is a training session's plan.
@@ -4920,7 +5000,7 @@ function planSync(local, remote, base, choices){
   const live = id => remote[id] && !remote[id].deleted ? remote[id] : null;
   const decide = id => {
     const L = local[id], R = live(id), B = base[id] || null;
-    const lh = L ? hashStr(L.json) : null, rh = R ? hashStr(R.json) : null;
+    const lh = L ? hashStr(L.json) : null, rh = R ? (R.json != null ? hashStr(R.json) : R.h) : null;
     if(lh === rh) return 'same';
     const lc = lh !== B, rc = rh !== B;
     if(lc && !rc) return 'push';
@@ -4994,8 +5074,8 @@ function applyPulled(plan, remote, copyMoves, newBase){
 }
 // Sync with the group: fetch its items, plan, send ours, then take in theirs. choices: see planSync. Returns
 // {needs:[...]} when a choice is required, otherwise {sent, got, copies}.
-async function syncNow(choices = {}, retry = true){
-  const z = S.sync, code = z.group, remote = await listItems(code);
+async function syncNow(choices = {}, retry = true, full = false){
+  const z = S.sync, code = z.group, remote = await listItems(code, full);
   if(S.teams.some(t => t.placeholder)){
     const hasTeams = Object.values(remote).some(r => r.kind==='team' && !r.deleted);
     S.teams = S.teams.filter(t => !(t.placeholder && hasTeams && !pickedCount(t)));
@@ -5024,6 +5104,7 @@ async function syncNow(choices = {}, retry = true){
   // for plans), unless this sync is already writing them
   const moving = Object.keys(remote).filter(id => remote[id].src === 'items' && ITEM_HOME(id) !== 'items' && !remote[id].deleted && !push.includes(id)
     && libEditor());
+  await fillItems(code, remote, [...plan.pull, ...plan.legacy, ...moving]);
   for(const id of moving){ const R = remote[id];
     writes.push({update:{name: DOCNAME(`groups/${code}/${ITEM_HOME(id)}/${id}`), fields:{kind:{stringValue: R.kind || ''}, teamId:{stringValue: R.teamId || ''}, json:{stringValue: R.json},
       deleted:{booleanValue: false}, by:{stringValue: R.by || who}, at:{integerValue: now}}}, currentDocument:{exists:false}}); }
@@ -5034,7 +5115,7 @@ async function syncNow(choices = {}, retry = true){
     const nid = 'mv_'+m.id, item = {kind:'move', teamId:'', json: JSON.stringify(m)};
     write(nid, item); newBase[nid] = hashStr(item.json); copyMoves.push(m); }
   try { for(let i=0;i<writes.length;i+=400) await fb('POST', ':commit', {writes: writes.slice(i, i+400)}); }
-  catch(e){ if(retry && (e.status===409 || e.status===400 || /FAILED_PRECONDITION|ABORTED/.test(e.message))) return syncNow(choices, false); throw e; }
+  catch(e){ if(retry && (e.status===409 || e.status===400 || /FAILED_PRECONDITION|ABORTED/.test(e.message))) return syncNow(choices, false, true); throw e; }
   const got = applyPulled(plan, remote, copyMoves, newBase);
   z.base = newBase; z.lastSync = Date.now(); save();
   return {sent: push.length + copyMoves.length, got, copies: copyMoves.length};
@@ -5046,22 +5127,31 @@ async function listDocs(path){
   return out;
 }
 // groups/<id>/shared/<drill id> holds each drill coaches have marked for players; the syncing coach keeps it matching
-async function publishShared(){
-  const g = S.sync.group, have = {}, want = {}, writes = [];
-  for(const d of await listDocs(`/groups/${g}/shared`)) have[d.name.split('/').pop()] = d.fields && d.fields.json ? d.fields.json.stringValue : '';
+// what this phone last saw in a group's shared drills and selection sheets (hashes), so a quick sync needn't look again
+const SEEN = {shared: {}, sheets: {}};
+async function publishShared(fresh = true){
+  const g = S.sync.group, want = {}, writes = []; let have = !fresh && SEEN.shared[g];
+  if(!have){ have = {}; for(const d of await seenList(S.sync, 'shared', `groups/${g}`, 'shared', true)) have[idOf(d)] = d.fields && d.fields.json ? hashStr(d.fields.json.stringValue) : d.h; }
   for(const m of S.moves) if(m.forPlayers && !m.draft){ const mm = Object.assign({}, m); delete mm.draft; delete mm.localOnly; mm.cat = catOf(m); mm.catName = clsName(mm.cat); want[m.id] = JSON.stringify(mm); }
-  for(const id in want) if(have[id] !== want[id]) writes.push({update:{name: DOCNAME(`groups/${g}/shared/${id}`), fields:{json:{stringValue: want[id]}, at:{integerValue: String(Date.now())}}}});
-  for(const id in have) if(!(id in want)) writes.push({delete: DOCNAME(`groups/${g}/shared/${id}`)});
-  for(let i=0;i<writes.length;i+=400) await fb('POST', ':commit', {writes: writes.slice(i, i+400)});
-  return writes.length;
+  for(const id in want) if(have[id] !== hashStr(want[id])) writes.push({update:{name: DOCNAME(`groups/${g}/shared/${id}`), fields:{json:{stringValue: want[id]}, at:{integerValue: String(Date.now())}}}});
+  const gone = Object.keys(have).filter(id => !(id in want)); for(const id of gone) writes.push({delete: DOCNAME(`groups/${g}/shared/${id}`)});
+  delete SEEN.shared[g]; for(let i=0;i<writes.length;i+=400) await fb('POST', ':commit', {writes: writes.slice(i, i+400)});
+  seenGone(S.sync, 'shared', gone); SEEN.shared[g] = Object.fromEntries(Object.entries(want).map(([id, j]) => [id, hashStr(j)])); return writes.length;
 }
 async function pullShared(){
   // a player's or parent's phone holds only the team's shared drills: nothing left over from coaching or the samples
   if(S.teams.length !== 1 || !S.teams[0].placeholder || S.players.length){ S.teams = [Object.assign(newTeam('Main selection'), {placeholder: true})]; S.players = []; S.currentTeamId = S.teams[0].id; }
   const was = new Set(S.moves.map(m => hashStr(JSON.stringify(m))));
   // a parent sees the drills only once linked to a child (by the child's code, or by the team admin), a player once approved
-  const moves = !mayView(S.sync) ? [] : (await listDocs(`/groups/${S.sync.group}/shared`)).map(d => { try { return JSON.parse(d.fields.json.stringValue); } catch(e){ return null; } }).filter(isDrill)
-    .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  // drills not read this time come from this phone's own copy (same hash), or are read one by one
+  const mine = {}; for(const m of S.moves) mine[hashStr(JSON.stringify(m))] = m;
+  const docs = !mayView(S.sync) ? [] : await seenList(S.sync, 'shared', `groups/${S.sync.group}`, 'shared', true), moves = [];
+  for(const d of docs){ let m = null;
+    if(d.fields && d.fields.json){ try { m = JSON.parse(d.fields.json.stringValue); } catch(e){} }
+    else if(mine[d.h]) m = mine[d.h];
+    else { const x = await fb('GET', '/' + d.name.replace(/^.*?documents\//, '')); try { m = x && JSON.parse(x.fields.json.stringValue); } catch(e){} }
+    if(isDrill(m)) moves.push(m); }
+  moves.sort((a, b) => String(a.name).localeCompare(String(b.name)));
   const got = moves.filter(m => !was.has(hashStr(JSON.stringify(m)))).length, gone = Math.max(0, was.size - (moves.length - got));
   S.moves = moves; S.sync.lastSync = Date.now();
   save(); return {got, gone, total: moves.length};
@@ -5325,11 +5415,17 @@ let SYNCING = false;
 const dropMissingMove = () => { if(ME.moveId && !curMove()){ ME.moveId = null; ME.editing = null; } };
 // auto: started by the app rather than the coach (see scheduleAutoSend), so a clash waits in a banner instead of
 // opening a sheet, and only news from the team is worth a toast
+// The quick syncs that send a coach's edits (auto: about every 20 seconds while they work) only send and take in the
+// team's changed items; the rest (club, starter and club libraries, proposals, fixtures, waiting people, link requests)
+// is checked on other syncs, and on a quick one once EXTRAS_MS has passed. Each check costs Firestore reads.
+const EXTRAS_MS = 10 * 60e3, extrasAt = {};
 async function runSync(choices, quiet, auto){
   if(SYNCING || !syncing()) return; SYNCING = true; $('#syncBtn').classList.add('spin');
+  const extras = !auto || Date.now() - (extrasAt[S.sync.group] || 0) > EXTRAS_MS;
   try {
-    await refreshRole(); await refreshClub().catch(() => {}); loadConfig();
-    if(!isViewer()){ await refreshAppLib().catch(e => console.warn('Starter library', e)); await refreshSiteAdmin().catch(() => {}); await refreshClubLib().catch(e => console.warn('Club library', e));
+    await refreshRole();
+    if(extras){ await refreshClub().catch(() => {}); loadConfig(); }
+    if(!isViewer() && extras){ await refreshAppLib().catch(e => console.warn('Starter library', e)); await refreshSiteAdmin().catch(() => {}); await refreshClubLib().catch(e => console.warn('Club library', e));
       const sp = await takeStarterPack().catch(e => { console.warn('Starter pack', e); return 0; }); if(sp) setTimeout(() => toast(`${sp} item${sp > 1 ? 's' : ''} from the starter pack added to the team’s library`), 2500); }
     if(isViewer()){
       const linked = await claimApprovals(S.sync).catch(() => 0); if(linked){ await refreshRole(); }
@@ -5340,18 +5436,19 @@ async function runSync(choices, quiet, auto){
       if(!quiet || r.got || r.gone) toast(r.got || r.gone ? [r.got ? `${r.got} new or changed drill${r.got>1?'s':''} from your coaches` : '', r.gone ? `${r.gone} drill${r.gone>1?'s':''} taken off` : ''].filter(Boolean).join(' · ') : 'Up to date');
       return;
     }
-    const r = await syncNow(choices || {}); // quiet syncs pass null
+    const r = await syncNow(choices || {}, true, !quiet); // quiet syncs pass null; a tap of Sync reads everything again
     if(r.needs){ SYNCING = false; showClashBanner(r.needs); if(!auto) askTeamConflicts(r.needs, choices || {}); return; }
     showClashBanner(null); dropMissingMove();
-    try { await syncMyDrafts(); } catch(e){ console.warn('Drafts', e); }
-    try { await refreshMyProposals(); if(libEditor()) await loadProposals(); } catch(e){ console.warn('Proposals', e); }
-    if(!isGuest()) try { if(libEditor()) await publishShared(); await publishRoster(); await publishSheets().catch(e => { if(e.status !== 403) throw e; }); } catch(e){ if(e.status !== 403) throw e; } // 403: security rules from older versions
-    if(!isGuest()) try { await loadFixtures(); } catch(e){}
-    const waiting = await refreshWaiting().catch(() => 0);
+    try { await syncMyDrafts(!extras); } catch(e){ console.warn('Drafts', e); }
+    if(extras) try { await refreshMyProposals(); if(libEditor()) await loadProposals(); } catch(e){ console.warn('Proposals', e); }
+    if(!isGuest()) try { if(libEditor()) await publishShared(extras); await publishRoster(); await publishSheets(extras).catch(e => { if(e.status !== 403) throw e; }); } catch(e){ if(e.status !== 403) throw e; } // 403: security rules from older versions
+    if(!isGuest() && extras) try { await loadFixtures(); } catch(e){}
+    const waiting = extras ? await refreshWaiting().catch(() => 0) : 0;
+    if(extras) extrasAt[S.sync.group] = Date.now();
     stopPlay(); renderAll();
     if(waiting) toast(`${waiting} new ${waiting > 1 ? 'people are' : 'person is'} waiting for you: Admin → Waiting`);
     else if(!quiet || r.got || r.copies || (r.sent && !auto)) toast(r.sent || r.got ? `Synced · ${r.sent} sent, ${r.got} received${r.copies ? ` · ${r.copies} drill${r.copies>1?'s':''} kept as “my version”` : ''}` : 'Up to date');
-    checkInboxQuietly();
+    if(extras) checkInboxQuietly();
   } catch(e){
     // the admin removed the group or this phone: say so rather than showing a permissions error
     let gone = !!e.gone; if(!gone && e.status===403){ try { gone = !(await fetchGroup(S.sync.group)); } catch(_){} }
@@ -5360,7 +5457,7 @@ async function runSync(choices, quiet, auto){
     else if(auto){ failedAuto = true; console.warn('Auto sync failed', e); } // no signal, most likely: try again in a minute, without a toast each time
     else toast(niceErr(e));
   }
-  finally { SYNCING = false; $('#syncBtn').classList.remove('spin'); syncDot(); setTimeout(checkLinkRequests, 300); scheduleAutoSend(failedAuto ? 60e3 : AUTO_SEND_MS); failedAuto = false; } // edits made while it ran
+  finally { SYNCING = false; $('#syncBtn').classList.remove('spin'); syncDot(); if(extras) setTimeout(checkLinkRequests, 300); scheduleAutoSend(failedAuto ? 60e3 : AUTO_SEND_MS); failedAuto = false; } // edits made while it ran
 }
 // A coach's changes go to the team on their own: a short while after the last edit, and when the app is put away
 // (iOS may stop that one part way; the rest goes on the next open). It waits while a sheet is open, a drill is playing
@@ -5673,7 +5770,7 @@ function showGate(canClose){
 const onlySamples = () => S.teams.every(t => /\(sample\)/i.test(t.name) || t.placeholder) && S.players.every(pl => SAMPLE_NAMES.has(pl.name)) && S.moves.every(m => isSampleMove(m));
 const isSampleMove = m => m.name === 'Crash ball 12' && /^Off first-phase ball: 9 to 10/.test(m.desc || '');
 async function chooseUploads(){
-  let remote = {}; try { remote = await listItems(S.sync.group); } catch(e){}
+  let remote = {}; try { remote = await listItems(S.sync.group, true); } catch(e){}
   const live = Object.values(remote).filter(r => !r.deleted && r.json), names = kind => new Set(live.filter(r => r.kind===kind).map(r => baseName(JSON.parse(r.json).name)));
   const teamNames = names('team'), moveNames = names('move');
   const inGroup = id => remote[id] && !remote[id].deleted;
@@ -5771,7 +5868,7 @@ async function leaveGroup(){
   }
   S.ui.hat = null; const next = leaveWorkspace();
   if(next) switchGroup(next);
-  else { syncDot(); renderAll(); showGate(false); }
+  else { syncDot(); renderAll(); if(!clubsOnPhone().some(c => c.role === 'admin')) showGate(false); }
 }
 /* ---------- FIXTURES TAB ----------
    Fixtures, training and other events live in groups/<id>/events/<event id> ({json}); coaches change them straight
@@ -5818,20 +5915,21 @@ function waitText(z){
     : `You see nothing from ${z.groupName} until you are linked to your child. On the Children tab, give your child’s name and date of birth; the team admin then links you.`;
 }
 // a phone that can't see the team (any more) keeps none of what it loaded before
-function forgetTeamData(z){ z.events = []; z.avail = {}; z.attend = {}; z.roster = []; z.sheets = []; z.subs = []; }
+function forgetTeamData(z){ z.events = []; z.avail = {}; z.attend = {}; z.roster = []; z.sheets = []; z.subs = []; delete z.lists; }
 async function loadFixtures(z = S.sync){
   fixData(z); const g = z.group; z.fixTried = Date.now();
   if(z.role === 'guest') return; // a training guest doesn't see the team's calendar
   if(!mayView(z)){ forgetTeamData(z); save(); return; }
   let got;
-  try { got = await Promise.all([listDocs(`/groups/${g}/events`), listDocs(`/groups/${g}/avail`), fb('GET', `/groups/${g}/roster/all`), listDocs(`/groups/${g}/squads`).catch(() => null), listDocs(`/groups/${g}/sheets`).catch(() => null)]); }
+  const seen = (col, lean) => seenList(z, col, `groups/${g}`, col, lean);
+  try { got = await Promise.all([seen('events'), seen('avail'), fb('GET', `/groups/${g}/roster/all`), seen('squads').catch(() => null), seen('sheets').catch(() => null)]); }
   catch(e){
     // refused but still in the team: unlinked or waiting for approval since this phone last looked
     if(e.status !== 403) throw e; const m = await myMember(g); if(!m) throw e;
     Object.assign(z, {role: m.role, kids: m.kids, status: m.status}); forgetTeamData(z); save(); return;
   }
   const [ev, av, ro, sq, sh] = got;
-  try { z.attend = {}; for(const d of await listDocs(`/groups/${g}/attend`)){ const f = d.fields || {}; z.attend[d.name.split('/').pop()] = {here: !!(f.here && f.here.booleanValue), who: f.who ? f.who.stringValue : '', at: +(f.at && f.at.integerValue || 0)}; } } catch(e){}
+  try { z.attend = {}; for(const d of await seen('attend')){ const f = d.fields || {}; z.attend[d.name.split('/').pop()] = {here: !!(f.here && f.here.booleanValue), who: f.who ? f.who.stringValue : '', at: +(f.at && f.at.integerValue || 0)}; } } catch(e){}
   if(!viewerRole(z.role)) try { const sc = await fb('GET', `/groups/${g}/settings/scoring`); z.scoring = sc && sc.fields && sc.fields.mode ? sc.fields.mode.stringValue : 'tries'; } catch(e){}
   if(!viewerRole(z.role)) try { const tr = await fb('GET', `/groups/${g}/settings/training`); z.training = tr && tr.fields && tr.fields.json ? JSON.parse(tr.fields.json.stringValue) : null; } catch(e){}
   if(!viewerRole(z.role)) try { await loadLibEditors(z); } catch(e){}
@@ -5968,6 +6066,7 @@ async function deleteEvent(e){
   const z = fixData(), writes = [{delete: DOCNAME(`groups/${z.group}/events/${e.id}`)}];
   for(const k in z.avail) if(k.startsWith(e.id + '_')) writes.push({delete: DOCNAME(`groups/${z.group}/avail/${k}`)});
   for(let i = 0; i < writes.length; i += 400) await fb('POST', ':commit', {writes: writes.slice(i, i + 400)});
+  seenGone(z, 'events', [e.id]); seenGone(z, 'avail', Object.keys(z.avail).filter(k => k.startsWith(e.id + '_')));
   z.events = z.events.filter(x => x.id !== e.id); for(const k in z.avail) if(k.startsWith(e.id + '_')) delete z.avail[k]; save();
 }
 async function setAvail(evId, pid, status, z = S.sync){
@@ -6857,12 +6956,12 @@ const subTag = (id, z) => { const s = subById(id, z); return s ? `<span class="s
 const inSub = (p, sub) => !sub || p.sub === sub; // p: a squad player or a roster entry
 async function saveSub(sub){
   const z = S.sync;
-  await fb('POST', ':commit', {writes:[{update:{name: DOCNAME(`groups/${z.group}/squads/${sub.id}`), fields:{name:{stringValue: sub.name}, color:{stringValue: sub.color}, order:{integerValue: String(sub.order || 0)}}}}]});
+  await fb('POST', ':commit', {writes:[{update:{name: DOCNAME(`groups/${z.group}/squads/${sub.id}`), fields:{name:{stringValue: sub.name}, color:{stringValue: sub.color}, order:{integerValue: String(sub.order || 0)}, at:{integerValue: String(Date.now())}}}}]});
   z.subs = subsOf().filter(s => s.id !== sub.id).concat(sub).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name)); save();
 }
 async function deleteSub(sub){
   const z = S.sync;
-  await fb('DELETE', `/groups/${z.group}/squads/${sub.id}`);
+  await fb('DELETE', `/groups/${z.group}/squads/${sub.id}`); seenGone(z, 'squads', [sub.id]);
   z.subs = subsOf().filter(s => s.id !== sub.id);
   S.players.forEach(p => { if(p.sub === sub.id) delete p.sub; }); S.teams.forEach(t => { if(t.sub === sub.id) delete t.sub; });
   save();
@@ -6967,8 +7066,124 @@ function billState(z = S.sync){
 }
 const billWho = z => z.club ? (z.clubName || 'Your club') + '’s' : 'This team’s';
 const billDay = ms => new Date(ms).toLocaleDateString('en-GB', {day: 'numeric', month: 'short'});
-function renderBilling(){
-  const z = S.sync, st = billState(), h = hat(), b = $('#billBanner');
+/* Asking to extend (docs/subscription-extension-spec.md): whoever looks after the subscription (a club admin, or the
+   admin of a team outside a club) sees its date on a Subscription card and, from 30 days before it ends, a banner with
+   Ask to extend. That sends a support request with topic 'renewal'; the site admin extends it from the admin page,
+   which answers and closes the request. */
+const BILL_SOON = 30 * 86400000, BILL_CHECK = 10 * 60000;
+// the subscription the role in use looks after: the club (club admin), or a team outside a club (its team admin)
+function billPlace(){
+  const h = hat();
+  if(h && h.kind === 'club'){ const c = (S.clubs || {})[h.id] || {}; return {kind: 'club', club: h.id, group: '', name: c.name || 'Club', who: c.who || '', paidUntil: c.paidUntil || 0}; }
+  if(h && h.kind === 'coach' && isGroupAdmin() && !S.sync.club) return {kind: 'team', club: '', group: S.sync.group, name: S.sync.groupName || 'Team', who: S.sync.who || '', paidUntil: S.sync.paidUntil || 0};
+  return null;
+}
+const billKey = p => p.kind === 'club' ? 'club:' + p.club : 'team:' + p.group;
+// none (not billed) | ok | soon (30 days or fewer left) | grace | lapsed
+function billStateOf(pu){
+  if(!pu) return 'none';
+  const now = Date.now();
+  return now < pu - BILL_SOON ? 'ok' : now <= pu ? 'soon' : now <= pu + BILL_GRACE ? 'grace' : 'lapsed';
+}
+function billLine(p){
+  // whole calendar days from today to the end date
+  const st = billStateOf(p.paidUntil), pu = p.paidUntil, day0 = t => new Date(t).setHours(0, 0, 0, 0), days = Math.max(0, Math.round((day0(pu) - day0(Date.now())) / 864e5));
+  return st === 'ok' ? `Paid up to ${billDay(pu)} ${new Date(pu).getFullYear()}.`
+    : st === 'soon' ? `Ends ${billDay(pu)} ${new Date(pu).getFullYear()}: ${days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`}.`
+    : st === 'grace' ? `Ended ${billDay(pu)}. ${p.kind === 'club' ? 'The club’s teams go' : 'The team goes'} read only on ${billDay(pu + BILL_GRACE)}; until then coaches are warned.`
+    : st === 'lapsed' ? `Read only since ${billDay(pu + BILL_GRACE)}. Nothing can be changed until it’s renewed; everyone can still see everything.` : '';
+}
+// the latest request to extend for this place, as this phone last saw it: {at, status, reply, repliedAt} or null
+const renewLast = p => ((S.ui.renew || {})[billKey(p)]) || null;
+const renewOpen = p => { const r = renewLast(p); return r && r.status !== 'done' ? r : null; };
+// look up the date (club admins: on the club) and this phone's requests to extend; at most every 10 minutes
+const billChecked = {};
+async function refreshBill(force){
+  const p = billPlace(); if(!p || !fbOn()) return;
+  const k = billKey(p); if(!force && Date.now() - (billChecked[k] || 0) < BILL_CHECK) return;
+  billChecked[k] = Date.now();
+  try {
+    if(p.kind === 'club'){
+      const d = await fb('GET', '/clubs/' + p.club), f = d && d.fields || {};
+      if(S.clubs && S.clubs[p.club]) S.clubs[p.club].paidUntil = f.paidUntil ? +(f.paidUntil.integerValue || f.paidUntil.doubleValue || 0) : 0;
+      p.paidUntil = (S.clubs[p.club] || {}).paidUntil || 0;
+    }
+    if(p.paidUntil || renewLast(p)){
+      const r = (await mySupport()).find(x => x.topic === 'renewal' && (p.kind === 'club' ? x.club === p.club : x.group === p.group));
+      S.ui.renew = Object.assign({}, S.ui.renew, {[k]: r ? {at: r.at, status: r.status, reply: r.reply, repliedAt: r.repliedAt} : null});
+    }
+    save();
+  } catch(e){ return; }
+  renderBilling(true); paintBillCard();
+}
+// the Subscription card, in #billCard (club People tab, team Admin tab)
+function paintBillCard(){
+  const box = $('#billCard'), p = billPlace(); if(!box) return;
+  const st = p ? billStateOf(p.paidUntil) : 'none';
+  if(st === 'none'){ box.innerHTML = ''; return; }
+  const rq = renewOpen(p), last = renewLast(p), urgent = st !== 'ok';
+  box.innerHTML = `<div class="field"><div class="field-label">Subscription</div>
+    <p${st === 'grace' || st === 'lapsed' ? ' class="err"' : ''}>${esc(billLine(p))}</p>
+    ${rq ? `<p class="hint">Asked to extend ${ago(rq.at)} · ${rq.reply ? 'answered' : 'waiting for an answer'}</p>${rq.reply ? `<div class="sreply"><small class="muted">Support · ${ago(rq.repliedAt)}</small><br>${esc(rq.reply)}</div>` : ''}`
+      : `${last && last.reply && Date.now() - last.repliedAt < 30 * 864e5 ? `<div class="sreply"><small class="muted">Support · ${ago(last.repliedAt)}</small><br>${esc(last.reply)}</div>` : ''}
+        <button class="btn${urgent ? '' : ' ghost'}" id="billAsk">Ask to extend</button>`}
+    <p class="hint">Payment is sorted out with the people who run the app, outside the app.</p></div>`;
+  const b = $('#billAsk', box); if(b) b.addEventListener('click', () => showRenew(p));
+}
+function showRenew(p){
+  if(renewOpen(p)) return toast('You’ve already asked. We’ll reply in the app and by email.');
+  openSheet(`<div class="eyebrow">${p.kind === 'club' ? 'Club admin' : 'Team admin'}</div><h2>Ask to extend</h2>
+    <p><b>${esc(p.name)}</b><br><span class="muted">${esc(billLine(p))}</span></p>
+    <div class="field"><div class="field-label">How long?</div><div class="cats" id="rnLen">
+      <button type="button" class="chip on" data-len="1 year">1 year</button><button type="button" class="chip" data-len="to the end of the season">To the end of the season</button><button type="button" class="chip" data-len="">Something else</button></div>
+      <input id="rnOther" type="text" maxlength="200" placeholder="e.g. until the end of December" aria-label="How long" hidden></div>
+    <div class="field"><label class="field-label" for="rnNote">Anything else? (optional)</label><textarea id="rnNote" rows="3" maxlength="1000" placeholder="e.g. invoice to the club treasurer"></textarea></div>
+    <div class="field"><label class="field-label" for="rnEmail">Your email, for our reply</label><input id="rnEmail" type="email" autocomplete="email" value="${esc(S.ui.supportEmail || '')}"></div>
+    <p class="hint">This goes to the people who run the app. We’ll reply here and by email, and sort out payment with you outside the app.</p>
+    <button class="btn wide" id="rnSend">Send</button><p class="hint err" id="rnErr" role="alert"></p>
+    <button class="btn ghost wide" data-close>Cancel</button>`,
+    el => {
+      let len = '1 year';
+      $$('[data-len]', el).forEach(c => c.addEventListener('click', () => {
+        len = c.dataset.len; $$('[data-len]', el).forEach(x => x.classList.toggle('on', x === c));
+        const o = $('#rnOther', el); o.hidden = !!len; if(!len) o.focus();
+      }));
+      $('#rnSend', el).addEventListener('click', async () => {
+        const b = $('#rnSend', el), err = t => { $('#rnErr', el).textContent = t; }, email = $('#rnEmail', el).value.trim(), note = $('#rnNote', el).value.trim();
+        const how = len || $('#rnOther', el).value.trim();
+        if(!how) return err('Say how long you’d like it extended for.');
+        if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return err('Enter your email so we can reply.');
+        const msg = `Please extend the subscription: ${how}.\nNow: ${billLine(p)}` + (note ? '\n\n' + note : '');
+        b.disabled = true; err('');
+        try {
+          await sendSupport(p, 'renewal', msg, email);
+          S.ui.supportEmail = email;
+          S.ui.renew = Object.assign({}, S.ui.renew, {[billKey(p)]: {at: Date.now(), status: 'new', reply: '', repliedAt: 0}}); save();
+          closeSheet(); toast('Sent. We’ll reply here and by email.'); renderBilling(true); paintBillCard();
+        } catch(e){ b.disabled = false; err(e.status === 403 ? 'Only club admins, and admins of teams that aren’t in a club, can ask. Ask your club admin.' : 'Could not send: ' + niceErr(e)); }
+      });
+    });
+}
+function renderBilling(fresh){
+  const b = $('#billBanner'), act = $('#billAct'), p = billPlace();
+  act.innerHTML = '';
+  if(p){
+    // whoever looks after the subscription: a reminder from 30 days before it ends, with Ask to extend
+    if(!fresh) refreshBill();
+    const st = billStateOf(p.paidUntil), rq = renewOpen(p), k = billKey(p) + '|' + st;
+    b.hidden = !['soon', 'grace', 'lapsed'].includes(st) || (rq && (S.ui.billHide || '') === k);
+    if(b.hidden) return;
+    b.classList.toggle('lapsed', st === 'lapsed');
+    const whose = p.kind === 'club' ? 'Your club’s' : 'This team’s';
+    $('#billText').textContent = st === 'soon' ? `${whose} subscription ends on ${billDay(p.paidUntil)}.`
+      : st === 'grace' ? `${whose} subscription ended on ${billDay(p.paidUntil)}. ${p.kind === 'club' ? 'Its teams go' : 'It goes'} read only on ${billDay(p.paidUntil + BILL_GRACE)}.`
+      : `Read only: ${whose.toLowerCase()} subscription has ended.`;
+    act.innerHTML = rq ? `<small>Asked ${ago(rq.at)}</small><button class="chip" id="billHide" aria-label="Hide">✕</button>` : '<button class="chip" id="billAskB">Ask to extend</button>';
+    const ask = $('#billAskB', act); if(ask) ask.addEventListener('click', () => showRenew(p));
+    const hide = $('#billHide', act); if(hide) hide.addEventListener('click', () => { S.ui.billHide = k; save(); b.hidden = true; });
+    return;
+  }
+  const z = S.sync, st = billState(), h = hat();
   // not on the club admin's view, which covers all the club's teams
   const show = st === 'lapsed' ? true : st === 'grace' && !isViewer();
   b.hidden = !show || (h && !['coach', 'player', 'parent'].includes(h.kind));
@@ -7153,7 +7368,7 @@ function showHats(){
     ${canHelp() ?'<button class="btn ghost wide" id="hatHelp">Help for coaches and admins</button>' : ''}
     <p class="hint">A code can join you to a team or club, make you a coach or admin, or link your child: it does whatever it was made for.</p>
     <p class="hint">Each role has its own tabs. Coaches, team admins, club admins, players and parents each see only their own tools.</p>
-    <p class="hint" style="text-align:center">Version 29 Nov 2026, 20:14</p>`,
+    <p class="hint" style="text-align:center">Version 30 Nov 2026, 09:13</p>`,
     el => {
       $$('[data-hat]', el).forEach(b => b.addEventListener('click', () => { const [kind, id] = b.dataset.hat.split('|'); setHat(hs.find(x => x.kind === kind && x.id === id)); }));
       $('#hatJoin', el).addEventListener('click', () => { closeSheet(); showGate(true); });
@@ -7655,6 +7870,7 @@ async function loadCodesInto(box, admin){
 function renderAdminTab(){
   const el = $('#adminBody'), bar = $('#adminTabs'), z = S.sync; if(!isGroupAdmin()){ el.innerHTML = bar.innerHTML = ''; return; }
   const secs = [['waiting', 'Waiting'], ['unlinked', 'Unlinked'], ['linked', 'Linked'], ['people', 'People'], ['codes', 'Codes'], ['invites', 'Invites'], ['scores', 'Scores'], ['training', 'Training'], ['log', 'Changes']];
+  if(!z.club && z.paidUntil) secs.push(['bill', 'Subscription']); // a team outside a club pays for itself
   if(!secs.some(x => x[0] === S.ui.adminSec)) S.ui.adminSec = 'waiting';
   bar.innerHTML = secs.map(([k, l]) => `<button class="chip" data-asec="${k}">${l}<span class="cnt" id="adCnt-${k}"></span></button>`).join('');
   el.innerHTML = `<div class="gcard" style="--gc:${groupColour(z.group)}"><span class="eyebrow">Team admin</span><b>${esc(z.groupName)}</b><small>Children, people, codes and invites</small></div>
@@ -7673,7 +7889,9 @@ function renderAdminTab(){
       <button class="btn ghost" id="gpInvG">Invite a training guest</button><div id="gpGuests"><p class="muted">Loading…</p></div>
       ${z.club ? `<div class="field-label" style="margin-top:18px">Sent to ${esc(z.clubName || 'the club')}</div><p class="hint">Team drills, pages and sessions you send to the club (Send to club, on the Drills tab). Once the club adds one, every team in the club can use it.</p><div id="gpClubSent"></div>` : ''}</div>
     <div id="gpKidsAdm"><p class="muted" data-sec="unlinked">Loading…</p><p class="muted" data-sec="linked">Loading…</p></div>
-    <div class="field" data-sec="people"><div class="field-label">People</div><div id="gpPeople"><p class="muted">Loading…</p></div></div>`;
+    <div class="field" data-sec="people"><div class="field-label">People</div><div id="gpPeople"><p class="muted">Loading…</p></div></div>
+    ${!z.club && z.paidUntil ? '<div data-sec="bill"><div id="billCard"></div></div>' : ''}`;
+  paintBillCard();
   const pick = k => { S.ui.adminSec = k; save(); $$('[data-asec]', bar).forEach(b => b.classList.toggle('on', b.dataset.asec === k)); $$('[data-sec]', el).forEach(f => { f.hidden = f.dataset.sec !== k; }); el.scrollTop = 0; };
   $$('[data-asec]', bar).forEach(b => b.addEventListener('click', () => pick(b.dataset.asec))); pick(S.ui.adminSec);
   loadCodesInto($('#gpCodes', el), true); loadKidsAdmin($('#gpKidsAdm', el)); renderTemplate($('#gpTraining', el)); renderTeamAge($('#gpAge', el)); renderClasses($('#gpClasses', el)); loadLibEd(); loadGuests(); loadClubSent();
@@ -7940,6 +8158,11 @@ const HELP = [
   ['Add a team to the club', '', 'club|cteams', `<p><b>Teams</b> → type the name under <b>New team</b> → <b>Create</b>. Tick <b>Youth team</b> for under-18s. Then tap <b>Invite admin</b> next to it and send the code to whoever runs the team.</p>`],
   ['Youth teams and adult positions', '', 'club|cteams', `<p>On <b>Teams</b>, <b>Youth</b> means under-18s join through a parent, not with the player code. <b>Adult positions</b> gives the team tight head, openside, inside centre and so on instead of the junior prop, back row, centre and wing.</p>`],
   ['The club parent code', '', 'club|cpeople', `<p>Parents who join with the club parent code can then join any of the club’s teams from their Children tab. <b>New code</b> stops the old one working for anyone new.</p>`],
+  ['Renew or extend the subscription', '', 'club|cpeople', `<p>The <b>People</b> tab shows how long the club is paid up to, under <b>Subscription</b>. From 30 days before it ends you also get a reminder at the top of the screen.</p>
+    <p>Tap <b>Ask to extend</b>, say for how long and send it. We reply in the app (on the same card, and under Contact support → Your requests) and by email, and sort out payment with you outside the app.</p>
+    <p>If it runs out, coaches are warned for 30 days; after that every team in the club is read only (everyone can still see everything, but nothing can be changed) until it’s renewed.</p>`],
+  ['Renew or extend the subscription', 'Team admin', 'admin|admin', `<p>Only for a team that isn’t in a club (a club pays for its teams: ask your club admin). <b>Admin → Subscription</b> shows how long the team is paid up to; from 30 days before it ends you also get a reminder at the top of the screen.</p>
+    <p>Tap <b>Ask to extend</b>, say for how long and send it. We reply in the app and by email, and sort out payment with you outside the app. If it runs out, coaches are warned for 30 days, then the team is read only until it’s renewed.</p>`],
   ['Every team’s fixtures', '', 'club|ccal', `<p>The <b>Calendar</b> tab lists every team’s fixtures together, so clashes are easy to spot.</p>`],
 ];
 const HELP_ROLE = {coach: 'Coaches', parent: 'Parents', player: 'Players', club: 'Club admins'};
@@ -7973,7 +8196,7 @@ function showHelp(){
    app. Everyone else asks their team admin, then their club admin, so players and parents never contact anyone through
    the app. A request goes to support/<id> (read on the admin page) with what's needed to look into it; the answer
    comes back on the same request, shown under Your requests. */
-const SUPPORT_TOPICS = [['bug', 'Something isn’t working'], ['howto', 'How do I…'], ['safeguarding', 'Safeguarding or data protection'], ['billing', 'Billing'], ['idea', 'Idea or request']];
+const SUPPORT_TOPICS = [['bug', 'Something isn’t working'], ['howto', 'How do I…'], ['safeguarding', 'Safeguarding or data protection'], ['billing', 'Billing'], ['renewal', 'Extending the subscription'], ['idea', 'Idea or request']];
 // the clubs and teams this phone can contact support about
 function supportPlaces(){
   const out = clubsOnPhone().filter(c => c.role === 'admin').map(c => ({kind: 'club', club: c.id, group: '', name: c.name, who: c.who || ''}));
@@ -7985,7 +8208,7 @@ async function sendSupport(place, topic, msg, email){
   const id = now + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(36).padStart(2, '0')).join('');
   await fb('POST', ':commit', {writes: [{update: {name: DOCNAME('support/' + id), fields: {kind: sv(place.kind), club: sv(place.club), group: sv(place.group),
     name: sv(place.name), who: sv(place.who), topic: sv(topic), msg: sv(msg), email: sv(email), by: sv(uid), at: {integerValue: String(now)}, status: sv('new'),
-    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('29 Nov 2026, 20:14'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
+    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('30 Nov 2026, 09:13'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
     currentDocument: {exists: false}}]});
 }
 // this phone's requests and their answers, newest first
@@ -7993,7 +8216,7 @@ async function mySupport(){
   const uid = tokenUid(await fbToken());
   const r = await fb('POST', ':runQuery', {structuredQuery: {from: [{collectionId: 'support'}], where: {fieldFilter: {field: {fieldPath: 'by'}, op: 'EQUAL', value: {stringValue: uid}}}}});
   return (r || []).filter(x => x.document).map(x => { const f = x.document.fields || {}, g = k => f[k] ? (f[k].stringValue !== undefined ? f[k].stringValue : f[k].integerValue) : '';
-    return {topic: g('topic'), msg: g('msg'), name: g('name'), at: +g('at') || 0, status: g('status'), reply: g('reply'), repliedAt: +g('repliedAt') || 0}; }).sort((a, b) => b.at - a.at);
+    return {topic: g('topic'), msg: g('msg'), name: g('name'), club: g('club'), group: g('group'), at: +g('at') || 0, status: g('status'), reply: g('reply'), repliedAt: +g('repliedAt') || 0}; }).sort((a, b) => b.at - a.at);
 }
 function showSupport(){
   const places = supportPlaces();
@@ -8154,8 +8377,10 @@ function renderClubTab(which){
   if(which === 'cpeople'){
     el.innerHTML = `${head}<div class="field"><div class="field-label">Club parent code</div><div id="clCode"><p class="muted">Loading…</p></div></div>
       <div class="field"><div class="field-label">Club admins</div><div id="clAdmins"><p class="muted">Loading…</p></div><button class="btn ghost" id="clAdmin">Invite a club admin</button></div>
+      <div id="billCard"></div>
       <div class="field"><div class="field-label">Help and support</div><div class="row-btns"><button class="btn ghost" id="clHelp">Help</button><button class="btn ghost" id="clSupport">Contact support</button></div></div>`;
     $('#clHelp', el).addEventListener('click', showHelp); $('#clSupport', el).addEventListener('click', () => showSupport());
+    paintBillCard(); refreshBill();
     const loadCode = async () => {
       const box = $('#clCode', el);
       try {
@@ -8269,17 +8494,18 @@ async function unlinkKid(z, pid){
 // team sheets shown to players and parents: [{id, name, eventId, size, bench, picks: {shirt: player id}, colors, xy}].
 // Only sheets a coach has published (t.forPlayers: Publish on the Selection tab, or the tick in its settings) go to
 // them; until then a player's fixture card shows nothing about the team.
-async function publishSheets(){
-  const z = S.sync, have = {}, want = {}, writes = [];
-  for(const d of await listDocs(`/groups/${z.group}/sheets`)) have[d.name.split('/').pop()] = d.fields && d.fields.json ? d.fields.json.stringValue : '';
+async function publishSheets(fresh = true){
+  const z = S.sync, want = {}, writes = []; let have = !fresh && SEEN.sheets[z.group];
+  if(!have){ have = {}; for(const d of await seenList(z, 'sheets', `groups/${z.group}`, 'sheets')) have[idOf(d)] = d.fields && d.fields.json ? d.fields.json.stringValue : ''; }
   for(const t of S.teams) if(t.forPlayers && !t.localOnly && !t.placeholder){
     const picks = {}, colors = {}, xy = {};
     for(const n in t.selection || {}){ const sl = t.selection[n]; if(!sl) continue; if(sl.playerId) picks[n] = sl.playerId; const c = sl.color || benchColour(t, n); if(c) colors[n] = c; if(sl.x != null) xy[n] = [+sl.x.toFixed(1), +sl.y.toFixed(1)]; }
     want[t.id] = JSON.stringify({id: t.id, name: t.name, eventId: t.eventId || '', size: teamSize(t), bench: benchSize(t), picks, colors, xy});
   }
-  for(const id in want) if(have[id] !== want[id]) writes.push({update:{name: DOCNAME(`groups/${z.group}/sheets/${id}`), fields:{json:{stringValue: want[id]}}}});
-  for(const id in have) if(!(id in want)) writes.push({delete: DOCNAME(`groups/${z.group}/sheets/${id}`)});
-  if(writes.length) await fb('POST', ':commit', {writes});
+  for(const id in want) if(have[id] !== want[id]) writes.push({update:{name: DOCNAME(`groups/${z.group}/sheets/${id}`), fields:{json:{stringValue: want[id]}, at:{integerValue: String(Date.now())}}}});
+  const gone = Object.keys(have).filter(id => !(id in want)); for(const id of gone) writes.push({delete: DOCNAME(`groups/${z.group}/sheets/${id}`)});
+  delete SEEN.sheets[z.group]; if(writes.length) await fb('POST', ':commit', {writes}); seenGone(z, 'sheets', gone);
+  SEEN.sheets[z.group] = want;
 }
 // where a child is picked: [{sheet, n, pos, ev}]
 function pickedFor(z, pid){
@@ -8495,7 +8721,7 @@ async function setHere(evId, pid, here, z = S.sync){
 }
 async function clearHere(evId, pid, z = S.sync){
   const k = avKey(evId, pid);
-  await fb('DELETE', `/groups/${z.group}/attend/${k}`);
+  await fb('DELETE', `/groups/${z.group}/attend/${k}`); seenGone(z, 'attend', [k]);
   if(z.attend) delete z.attend[k]; save();
 }
 // the register for an event (coaches): the squad, less anyone who said they can't come (unless they've been marked)
@@ -8568,7 +8794,8 @@ syncDot();
 function checkJoinLink(){ if(fbOn() && /join=/.test(location.hash)) showGate(syncing()); }
 // coaches take in the group's changes (e.g. a deleted selection) on open, and on coming back to the app after a while
 const syncQuietly = () => syncing() && !isViewer() ? runSync(null, true, true) : checkInboxQuietly();
-if(fbOn() && !syncing()) showGate(false); else { checkJoinLink(); if(fbOn()) setTimeout(syncQuietly, 1200); }
+// a phone with no team gets the join screen, unless it's a club admin's (their club tabs need no team)
+if(fbOn() && !syncing() && !clubsOnPhone().some(c => c.role === 'admin')) showGate(false); else { checkJoinLink(); if(fbOn()) setTimeout(syncQuietly, 1200); }
 document.addEventListener('visibilitychange', () => {
   if(document.visibilityState === 'hidden') return sendOnHide();
   if(fbOn() && syncing() && Date.now() - (S.sync.lastSync || 0) > 5 * 60e3) syncQuietly(); else scheduleAutoSend();
