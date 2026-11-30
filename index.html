@@ -3489,7 +3489,7 @@ function videoType(){
   return '';
 }
 // a frame-drawer for m on a canvas: draw(f) paints frame f (fractional frames move smoothly between them)
-async function videoPainter(m, cv){
+async function videoPainter(m, cv, runs){
   const g = cv.getContext('2d'), H = VID_H - VID_BAND, box = stillBox(m, VID_W / H), s = VID_W / box[2];
   const X = x => (x - box[0]) * s, Y = y => VID_BAND + (y - box[1]) * s;
   const cones = (m.cones || []).map(c => `<g transform="translate(${c.x} ${c.y})"><circle r="1" fill="rgba(0,0,0,.45)"/><circle r=".72" fill="${coneColour(c.c)}" stroke="#fff" stroke-width=".14"/></g>`).join('');
@@ -3511,7 +3511,7 @@ async function videoPainter(m, cv){
   return f => {
     f = clamp(f, 0, L);
     g.drawImage(bg, 0, 0);
-    for(const id of ids){ const col = id === 'ball' ? '#FFFFFF' : moveColor(m, id), ps = pts[id], k = Math.floor(f);
+    if(runs) for(const id of ids){ const col = id === 'ball' ? '#FFFFFF' : moveColor(m, id), ps = pts[id], k = Math.floor(f);
       line(ps, col, .45, .3, id === 'ball');
       line(ps.slice(0, k + 1).concat([iconPos(m, id, f)]), col, .55, 1, id === 'ball'); }
     for(const id of ids){ const p = iconPos(m, id, f), x = X(p[0]), y = Y(p[1]);
@@ -3528,8 +3528,8 @@ async function videoPainter(m, cv){
   };
 }
 // record m once through at real speed; onTick(0..1) as it goes. Resolves to a Blob, or null when cancelled (cancel.stop()).
-async function recordAnim(m, cv, onTick, cancel){
-  const type = videoType(), draw = await videoPainter(m, cv), L = lastOf(m), total = VID_HOLD0 + L * FRAME_MS + VID_HOLD1;
+async function recordAnim(m, cv, onTick, cancel, runs){
+  const type = videoType(), draw = await videoPainter(m, cv, runs), L = lastOf(m), total = VID_HOLD0 + L * FRAME_MS + VID_HOLD1;
   draw(0);
   const stream = cv.captureStream(VID_FPS), rec = new MediaRecorder(stream, Object.assign({videoBitsPerSecond: 3e6}, type ? {mimeType: type} : {}));
   const chunks = []; rec.ondataavailable = e => { if(e.data && e.data.size) chunks.push(e.data); };
@@ -3550,8 +3550,8 @@ async function recordAnim(m, cv, onTick, cancel){
     requestAnimationFrame(now => { t0 = now; tick(now); });
   });
 }
-// the sheet: records, then offers Send / Save
-function videoSheet(m){
+// the sheet: records, then offers Send / Save. Runs (the lines) are left out unless asked for: they clutter a moving picture
+function videoSheet(m, runs = false){
   if(!canRecordVideo()) return toast('This browser can’t make videos');
   if(!iconIds(m).length) return toast('Add some players first');
   stopPlay();
@@ -3568,7 +3568,7 @@ function videoSheet(m){
     const hide = () => { if(document.visibilityState === 'hidden' && cancel.stop && !done){ cancel.stop(); toast('Recording stopped: keep the app open while it records'); closeSheet(); } };
     document.addEventListener('visibilitychange', hide);
     try {
-      const blob = await recordAnim(m, cv, p => { bar.style.width = (p * 100).toFixed(1) + '%'; }, cancel);
+      const blob = await recordAnim(m, cv, p => { bar.style.width = (p * 100).toFixed(1) + '%'; }, cancel, runs);
       done = true; document.removeEventListener('visibilitychange', hide);
       if(!blob || sheetEl.hidden || !el.contains(cv)) return;
       const ext = /mp4/.test(blob.type) ? 'mp4' : 'webm', name = (m.name || 'drill').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() + '.' + ext;
@@ -3578,7 +3578,8 @@ function videoSheet(m){
       bar.parentNode.remove();
       msg.textContent = window.RTP_APP && !share ? 'Made. Sending videos from the phone app isn’t ready yet: open the app in Safari or Chrome to send it.'
         : `Made (${(blob.size / 1048576).toFixed(1)} MB, ${ext.toUpperCase()}). ${share ? 'Send it to WhatsApp, email and more, or save it.' : 'Save it, then send it from your downloads.'}`;
-      btns.innerHTML = `${share ? '<button class="btn" id="vdSend">Send</button>' : ''}${window.RTP_APP && !share ? '' : `<button class="btn${share ? ' ghost' : ''}" id="vdSave">Save</button>`}<button class="btn ghost" data-close>Done</button>`;
+      btns.innerHTML = `${share ? '<button class="btn" id="vdSend">Send</button>' : ''}${window.RTP_APP && !share ? '' : `<button class="btn${share ? ' ghost' : ''}" id="vdSave">Save</button>`}<button class="btn ghost" data-close>Done</button><button class="chip" id="vdRuns">${runs ? 'Record again without the runs' : 'Record again with the runs'}</button>`;
+      $('#vdRuns', btns).addEventListener('click', () => videoSheet(m, !runs));
       $$('[data-close]', btns).forEach(b => b.addEventListener('click', closeSheet));
       const sb = $('#vdSend', btns); if(sb) sb.addEventListener('click', async () => {
         try { await navigator.share({files: [file], title: m.name}); } catch(e){ if(e.name !== 'AbortError'){ console.error(e); toast('Could not share the video: try Save'); } } });
@@ -7543,7 +7544,7 @@ function showHats(){
     ${canHelp() ?'<button class="btn ghost wide" id="hatHelp">Help for coaches and admins</button>' : ''}
     <p class="hint">A code can join you to a team or club, make you a coach or admin, or link your child: it does whatever it was made for.</p>
     <p class="hint">Each role has its own tabs. Coaches, team admins, club admins, players and parents each see only their own tools.</p>
-    <p class="hint" style="text-align:center">Version 30 Nov 2026, 13:43</p>`,
+    <p class="hint" style="text-align:center">Version 30 Nov 2026, 14:53</p>`,
     el => {
       $$('[data-hat]', el).forEach(b => b.addEventListener('click', () => { const [kind, id] = b.dataset.hat.split('|'); setHat(hs.find(x => x.kind === kind && x.id === id)); }));
       $('#hatJoin', el).addEventListener('click', () => { closeSheet(); showGate(true); });
@@ -8383,7 +8384,7 @@ async function sendSupport(place, topic, msg, email){
   const id = now + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(36).padStart(2, '0')).join('');
   await fb('POST', ':commit', {writes: [{update: {name: DOCNAME('support/' + id), fields: {kind: sv(place.kind), club: sv(place.club), group: sv(place.group),
     name: sv(place.name), who: sv(place.who), topic: sv(topic), msg: sv(msg), email: sv(email), by: sv(uid), at: {integerValue: String(now)}, status: sv('new'),
-    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('30 Nov 2026, 13:43'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
+    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('30 Nov 2026, 14:53'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
     currentDocument: {exists: false}}]});
 }
 // this phone's requests and their answers, newest first
