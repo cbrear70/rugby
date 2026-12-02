@@ -528,6 +528,13 @@ body.romove #edQuick, body.romove #qdBar, body.romove #qdTray{display:none!impor
 @media (prefers-reduced-motion: reduce){.sync-btn.spin svg{animation:none;opacity:.5}}
 .gate{position:fixed;inset:0;z-index:30;background:var(--bg);overflow-y:auto;padding:calc(24px + env(safe-area-inset-top,0px)) 16px calc(24px + env(safe-area-inset-bottom,0px))}
 .gate-in{max-width:440px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+.hsback{position:fixed;inset:0;z-index:35;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px}
+.hsbox{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px 16px;max-width:400px;width:100%;max-height:90%;overflow-y:auto;display:flex;flex-direction:column;gap:10px}
+.hsbox h2{margin:0}.hsbox p{margin:0}
+.hssteps{margin:0;padding-left:22px;display:flex;flex-direction:column;gap:8px;line-height:1.4}
+.hsnote{background:var(--panel2);border-radius:10px;padding:10px 12px;font-size:14px}
+.hsico{width:20px;height:20px;vertical-align:-4px;color:#2F7CF0}
+.linkbtn{background:none;border:0;padding:6px 0;color:var(--muted);font:inherit;font-size:14px;text-decoration:underline;cursor:pointer;align-self:center}
 .gate h1{margin:0;font:800 30px/1.05 var(--display);text-transform:uppercase;letter-spacing:.02em;text-wrap:balance}
 .gate #gtCode,.gcode{font:800 24px/1.1 var(--display);letter-spacing:.12em;text-transform:uppercase}
 .gcode{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;user-select:all;-webkit-user-select:all}
@@ -6011,7 +6018,45 @@ async function joinAsChild(inv, code, who, grp, mine, uid, now){
   catch(e){ if(e.status === 403 || e.status === 400 || /FAILED_PRECONDITION/.test(e.message)) return {err: 'This invite has already been used, has run out, or was cancelled. Ask your parent or carer for a new one.'}; throw e; }
   return {grp, role: 'player', note: `You are in ${grp.name}. The team admin needs to approve this phone before you see anything.`};
 }
+// Add to the home screen. On a phone's web browser the join screen offers how-to steps (opened by itself the first
+// time); Android's Chrome can install in one tap when it offers to (beforeinstallprompt). An iPhone has no such
+// button, so it gets the Share-menu steps, and is told to join from the icon (its home-screen app is a separate phone).
+let installAsk = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installAsk = e; });
+window.addEventListener('appinstalled', () => { installAsk = null; });
+const phoneKind = () => { const u = navigator.userAgent; return /iPhone|iPod/.test(u) ? 'iPhone' : /iPad/.test(u) || (/Macintosh/.test(u) && navigator.maxTouchPoints > 1) ? 'iPad' : /Android/.test(u) ? 'Android' : ''; };
+const wantsHomeScreen = () => !window.RTP_APP && !homeScreenApp() && !!phoneKind();
+function showHomeHowTo(){
+  document.querySelector('.hsback')?.remove();
+  const k = phoneKind(), u = navigator.userAgent, ios = k !== 'Android';
+  const safari = /Safari/.test(u) && !/CriOS|FxiOS|EdgiOS|OPiOS|GSA\//.test(u);
+  const box = document.createElement('div'); box.className = 'hsback';
+  box.innerHTML = `<div class="hsbox" role="dialog" aria-modal="true" aria-labelledby="hsT">
+    <h2 id="hsT">Put the app on your home screen</h2>
+    <p class="muted">It then opens like any other app, full screen, from its own icon.</p>
+    ${ios ? `${safari ? '' : '<p class="hsnote">These steps are for <b>Safari</b>. Open this page in Safari first.</p>'}
+      <ol class="hssteps">
+        <li>Tap the <b>Share</b> button <svg class="hsico" viewBox="0 0 24 24" aria-label="Share" role="img"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M8 10H6a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1h-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>, ${k === 'iPad' ? 'at the top' : 'at the bottom of the screen'}. Can’t see it? Tap <b>•••</b> first.</li>
+        <li>Scroll down and tap <b>Add to Home Screen</b>.</li>
+        <li>Tap <b>Add</b>.</li>
+        <li>Close Safari and open the app from the new icon.</li></ol>
+      <p class="hsnote"><b>Join your team from the icon, not here.</b> On an ${k} the home-screen app is kept apart from Safari, so if you join here the app on your home screen won’t know.</p>`
+    : `${installAsk ? '<button class="btn wide" id="hsInstall">Install the app</button><p class="hint">Or do it yourself:</p>' : ''}
+      <ol class="hssteps">
+        <li>Tap the <b>⋮</b> menu at the top right of Chrome.</li>
+        <li>Tap <b>Install app</b> or <b>Add to home screen</b>.</li>
+        <li>Tap <b>Install</b> (or <b>Add</b>).</li>
+        <li>Open the app from the new icon.</li></ol>`}
+    <button class="btn ghost wide" data-hsclose>${ios ? 'Not now' : 'Close'}</button></div>`;
+  document.body.appendChild(box);
+  const close = () => box.remove();
+  box.addEventListener('click', e => { if(e.target === box || e.target.closest('[data-hsclose]')) close(); });
+  const ins = box.querySelector('#hsInstall');
+  if(ins) ins.addEventListener('click', async () => { const ask = installAsk; if(!ask) return; installAsk = null;
+    try { await ask.prompt(); const r = await ask.userChoice; if(r && r.outcome === 'accepted'){ close(); toast('Installed. You’ll find it on your home screen.'); } } catch(e){} });
+}
 function showGate(canClose){
+  const home = wantsHomeScreen();
   const g = $('#gate'), pre = normCode((location.hash.match(/join=([\w-]+)/)||[])[1]);
   g.innerHTML = `<div class="gate-in">
     <div class="eyebrow">Rugby Team Picker</div><h1>${syncing() ? 'Enter a code' : 'Join your team'}</h1>
@@ -6022,8 +6067,9 @@ function showGate(canClose){
     <div class="field"><label class="field-label" for="gtDob">Your date of birth</label><input id="gtDob" type="date" max="${ymd(new Date())}" value="${esc(S.dob || '')}">
       <p class="hint">Everyone gives one. Parents must be 18 or over, and under-18s join youth teams through a parent. Your team admin sees your age.</p></div>
     <button class="btn wide" id="gtJoin">Join</button>
+    ${home ? '<button class="btn ghost wide" id="gtHome">How to put the app on your home screen</button>' : ''}
     <div class="field" id="gtPairBox">
-      <button class="btn ghost wide" id="gtPairOpen">I already use the app on my phone</button>
+      <button class="${home ? 'linkbtn' : 'btn ghost wide'}" id="gtPairOpen">I already use the app on my phone</button>
       <div id="gtPair" hidden>
         <p class="muted">On your phone, tap the heading at the top, then <b>Use on a laptop or another device</b>. Type the code it shows:</p>
         <div class="add-row"><input id="gtPairCode" type="text" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="ABCD-EFGH" aria-label="Code from your phone"><button class="btn" id="gtPairGo">Add this device</button></div>
@@ -6035,6 +6081,8 @@ function showGate(canClose){
     <p class="hint" id="gtErr" role="alert"></p></div>`;
   g.hidden = false;
   tidyCode($('#gtCode', g));
+  if(home){ $('#gtHome', g).addEventListener('click', showHomeHowTo);
+    try { if(!canClose && !sessionStorage.rtpHomeAsked){ sessionStorage.rtpHomeAsked = '1'; showHomeHowTo(); } } catch(e){} }
   const err = m => { $('#gtErr', g).textContent = m; }, who = () => $('#gtWho', g).value.trim();
   const busy = on => $$('button', g).forEach(b => b.disabled = on);
   const enter = async (grp, role, note) => {
@@ -7708,7 +7756,7 @@ function showHats(){
     ${canHelp() ?'<button class="btn ghost wide" id="hatHelp">Help for coaches and admins</button>' : ''}
     <p class="hint">A code can join you to a team or club, make you a coach or admin, or link your child: it does whatever it was made for.</p>
     <p class="hint">Each role has its own tabs. Coaches, team admins, club admins, players and parents each see only their own tools.</p>
-    <p class="hint" style="text-align:center">Version 2 Dec 2026, 10:00</p>`,
+    <p class="hint" style="text-align:center">Version 2 Dec 2026, 13:19</p>`,
     el => {
       $$('[data-hat]', el).forEach(b => b.addEventListener('click', () => { const [kind, id] = b.dataset.hat.split('|'); setHat(hs.find(x => x.kind === kind && x.id === id)); }));
       $('#hatJoin', el).addEventListener('click', () => { closeSheet(); showGate(true); });
@@ -8494,6 +8542,8 @@ const HELP = [
   ['Watch the drills', '', 'parent player|moves', `<p>The <b>Drills</b> tab has the drills your coaches have shared. Tap one and press play. You can’t change them.</p>`],
   ['Link another child, or another team', '', 'parent|kids', `<p>On the <b>Children</b> tab, tap <b>Enter a code</b> and type the child’s code from their team admin. If you joined through a club, <b>More teams at …</b> lists the club’s other teams to join as a parent.</p>`],
   ['Your child’s own phone', '', 'parent|kids', `<p>On the <b>Children</b> tab, tap <b>Invite … ’s phone</b> under your child and send them the code. Their phone joins as them. You can remove it from the same place.</p>`],
+  ['Put the app on your home screen', '', 'coach parent player club|*', `<p><b>iPhone:</b> open the app in Safari, tap <b>Share</b> (the square with an arrow), then <b>Add to Home Screen</b> and <b>Add</b>. Open it from the new icon from then on. The home-screen app is kept apart from Safari, so join your team from the icon (type the code), not from a link.</p>
+    <p><b>Android:</b> open the app in Chrome, tap <b>⋮</b>, then <b>Install app</b> or <b>Add to home screen</b>.</p>`],
   ['Use the app on a laptop or another device', '', 'coach parent player club|*', `<ol><li>On the laptop (or other device), open <b>${esc(location.origin + location.pathname)}</b> in a web browser and tap <b>I already use the app on my phone</b>.</li>
     <li>On your phone, tap the heading at the top, then <b>Use on a laptop or another device</b>. It shows a code that works once, for 10 minutes.</li>
     <li>Type the code on the laptop and tap <b>Add this device</b>.</li></ol>
@@ -8555,7 +8605,7 @@ async function sendSupport(place, topic, msg, email){
   const id = now + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(36).padStart(2, '0')).join('');
   await fb('POST', ':commit', {writes: [{update: {name: DOCNAME('support/' + id), fields: {kind: sv(place.kind), club: sv(place.club), group: sv(place.group),
     name: sv(place.name), who: sv(place.who), topic: sv(topic), msg: sv(msg), email: sv(email), by: sv(uid), at: {integerValue: String(now)}, status: sv('new'),
-    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('2 Dec 2026, 10:00'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
+    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('2 Dec 2026, 13:19'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
     currentDocument: {exists: false}}]});
 }
 // this phone's requests and their answers, newest first
