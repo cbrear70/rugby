@@ -394,6 +394,8 @@ body.romove #edPlayers, body.romove #edBanner, body.romove #edPasses, body.romov
 .dtag{display:inline-block;font:700 10.5px/1 var(--body);letter-spacing:.08em;text-transform:uppercase;color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 55%,transparent);border-radius:999px;padding:2px 6px;margin-right:2px;vertical-align:1px}
 .mcard .thumb{width:62px;height:88px;border-radius:6px;overflow:hidden;background:#1B4F27;border:0;padding:0}
 .mcard .thumb svg{width:100%;height:100%;display:block}
+.permlink{border-top:1px solid rgba(0,0,0,.1);padding-top:12px;margin-top:12px}
+.plurl{font:600 14px/1.3 ui-monospace,Menlo,Consolas,monospace;word-break:break-all;padding:10px 12px;border-radius:8px;background:rgba(0,0,0,.05);margin-bottom:8px;user-select:all}
 .mcard .mbody{min-width:0;display:flex;flex-direction:column;gap:4px}
 .mcard.plcard{grid-template-columns:1fr}
 .mdpage{line-height:1.45;overflow-wrap:anywhere}
@@ -1900,8 +1902,8 @@ function renderSelect(){
 // a new drill in category cat, first in the list (a draft when the phone is in a team)
 function newDrill(cat){ const m = {id:uid(), name:'New drill', desc:'', icons:{}, cat}; if(syncing()) m.draft = true; S.moves.unshift(m); return m; }
 // a copy of drill id, straight after it (a draft when the phone is in a team)
-function duplicateDrill(id){ const i = S.moves.findIndex(x => x.id === id), m = clone(S.moves[i]); m.id = uid(); m.name += ' (copy)'; delete m.prop; delete m.peek; if(syncing()){ m.draft = true; delete m.forPlayers; } S.moves.splice(i + 1, 0, m); return m; }
-function deleteDrill(id){ S.moves = S.moves.filter(x => x.id !== id); }
+function duplicateDrill(id){ const i = S.moves.findIndex(x => x.id === id), m = clone(S.moves[i]); m.id = uid(); m.name += ' (copy)'; delete m.prop; delete m.peek; delete m.link; if(syncing()){ m.draft = true; delete m.forPlayers; } S.moves.splice(i + 1, 0, m); return m; }
+function deleteDrill(id){ const m = S.moves.find(x => x.id === id); if(m && m.link) queueLinkStop(m.link); S.moves = S.moves.filter(x => x.id !== id); }
 // Drafts stay on this phone; sharing sends a drill to the group on the next sync, unsharing removes it from the others
 function shareDrill(m){ delete m.draft; delete m.prop; }
 function unshareDrill(m){ m.draft = true; }
@@ -1987,7 +1989,7 @@ const withParts = x => { const items = [x], add = y => { if(y && !items.includes
 async function sendToClub(x, again, age, src){
   const z = S.sync, me = tokenUid(await fbToken()), parts = withParts(x), id = again ? again.id : uid();
   if(age === undefined) age = ratedAge(x); if(age) x.age = age; else delete x.age;
-  const json = y => { const j = JSON.parse(drillJson(y)); if(age && !ratedAge(j)) j.age = age; return j; };
+  const json = y => { const j = JSON.parse(drillJson(y)); delete j.link; if(age && !ratedAge(j)) j.age = age; return j; };
   await fb('POST', ':commit', {writes:[{update:{name: DOCNAME(`clubs/${z.club}/proposals/${id}`), fields:{by:{stringValue: me}, who:{stringValue: z.who || ''}, g:{stringValue: z.group}, team:{stringValue: z.groupName},
     status:{stringValue: 'proposed'}, json:{stringValue: JSON.stringify(json(x))}, extra:{stringValue: JSON.stringify(parts.slice(1).map(json))},
     comments:{stringValue: JSON.stringify(again ? again.comments : [])}, src:{stringValue: src || (again && again.src) || x.id}, at:{integerValue: String(Date.now())}}}}]});
@@ -4413,6 +4415,11 @@ function straighten(id){
 function startPathEdit(id){ stopPlay(); if(ME.qd){ ME.qd = null; renderEditor(); } if(ME.editing !== id && (!ME.runSel || ME.runSel.id !== id)) ME.runSel = null; ME.editing = id; renderBanner(); renderMoveLayer(); }
 $('#edTitle').addEventListener('click', () => {
   const m = curMove();
+  if(m.linkView) return openSheet(`<div class="eyebrow">Shared drill${m.linkSaved ? ' · saved copy' : ''}</div><h2>${esc(m.name)}</h2>${m.desc ? `<p>${esc(m.desc)}</p>` : ''}
+    <p class="muted">${clsName(catOf(m))} · ${framesOf(m)} frames · ${secs(framesOf(m))}. Tap play to watch; ½ and ¼ slow it down.</p>
+    <p class="hint">A coach shared this drill with a link. It shows their latest version each time you open the link${m.linkSaved ? '. This is the copy saved on this phone, because there’s no connection' : ''}.</p>
+    ${!isViewer() ? '<button class="btn wide" id="lvKeep">Add to my drills</button>' : ''}<button class="btn ghost wide" data-close>Close</button>`,
+    el => { const k = $('#lvKeep', el); if(k) k.addEventListener('click', () => { const c = keepLinkedDrill(m); closeSheet(); endTrips(); S.moves = S.moves.filter(x => !x.peek); showTab('moves'); openMove(c.id); toast(syncing() ? 'Added to your drafts' : 'Added to your drills'); }); });
   if(roMove(m)) return openSheet(`<div class="eyebrow">${esc(S.sync.groupName)}</div><h2>${esc(m.name)}</h2>${m.desc ? `<p>${esc(m.desc)}</p>` : ''}
     <p class="muted">${clsName(catOf(m))} · ${framesOf(m)} frames · ${secs(framesOf(m))}. Tap play to watch; ½ and ¼ slow it down.</p><button class="btn ghost wide" data-close>Close</button>`);
   openSheet(`<div class="eyebrow">Drill details</div>
@@ -4779,7 +4786,7 @@ async function decodeCode(text){
 }
 function buildPayload(kind, moveId){
   const t = team();
-  if(kind==='team') return {app:APP_ID, v:1, kind:'team', data: Object.assign(clone(t), {localOnly: undefined, players: S.players.map(p => Object.assign(clone(p), {localOnly: undefined})), moves: S.moves.map(m => Object.assign(clone(m), {localOnly: undefined, draft: undefined}))})};
+  if(kind==='team') return {app:APP_ID, v:1, kind:'team', data: Object.assign(clone(t), {localOnly: undefined, players: S.players.map(p => Object.assign(clone(p), {localOnly: undefined})), moves: S.moves.map(m => Object.assign(clone(m), {localOnly: undefined, draft: undefined, link: undefined}))})};
   if(kind==='lineup'){
     const sel = {}, players = [];
     for(const n of allShirts(t)){ const s = t.selection[n]; if(!s) continue; const p = playerAt(t,n); sel[n] = {name: p?p.name:null, color:s.color||null, x:s.x, y:s.y}; if(p) players.push({name:p.name, pos:p.pos||''}); }
@@ -4787,7 +4794,7 @@ function buildPayload(kind, moveId){
   }
   const m = S.moves.find(x=>x.id===moveId);
   const names = {}; for(const id of iconIds(m)) if(id!=='ball'){ const p = playerAt(t,+id); if(p) names[id] = p.name; }
-  return {app:APP_ID, v:1, kind:'move', data: Object.assign(clone(m), {fromTeam:t.name, names, localOnly: undefined, draft: undefined})};
+  return {app:APP_ID, v:1, kind:'move', data: Object.assign(clone(m), {fromTeam:t.name, names, localOnly: undefined, draft: undefined, link: undefined})};
 }
 const linkBase = () => location.origin + location.pathname;
 const canLink = () => /^https?:$/.test(location.protocol) && !INFRAME;
@@ -4801,20 +4808,30 @@ function openShare(pre){
       <label class="opt"><input type="radio" name="shk" value="lineup"${pre.kind==='lineup'?' checked':''}><span><b>Team sheet only</b><small>Who is wearing each shirt, colours and positions</small></span></label>
       ${S.moves.length?`<label class="opt"><input type="radio" name="shk" value="move"${pre.kind==='move'?' checked':''}><span style="flex:1;display:flex;flex-direction:column;gap:6px"><b>One move</b>${moveSel}</span></label>`:''}
     </div>
+    <div id="shPerm"></div>
     <div class="row-btns">
       ${canShare()?'<button class="btn" id="shLink">Send link</button><button class="btn ghost" id="shFile">Send file</button>':''}
       ${canLink()?`<button class="btn ${canShare()?'ghost':''}" id="shCopyLink">Copy link</button>`:''}
       <button class="btn ${canShare()||canLink()?'ghost':''}" id="shCopy">Copy code</button>
     </div>
     <textarea class="code" id="shCode" readonly hidden aria-label="Share code"></textarea>
-    <p class="hint">${canLink()?'The other coach opens the link and taps Import. ':''}A code can be pasted into Import on any phone running this app.</p>`,
+    <p class="hint">${canLink()?'The other coach opens the link and taps Import. ':''}A code can be pasted into Import on any phone running this app.</p>
+    <p class="hint" id="shOneOff" hidden>A one-off link, file or code is a copy of the drill as it is now: later changes won’t reach it.</p>`,
     el => {
       const kind = () => (el.querySelector('input[name=shk]:checked')||{}).value || 'team';
       const payload = () => buildPayload(kind(), ($('#shMove', el)||{}).value);
       const label = () => { const k = kind(); return k==='team' ? t.name : k==='lineup' ? t.name+' team sheet' : 'Move: '+(S.moves.find(m=>m.id===($('#shMove', el)||{}).value)||{}).name; };
       const showCode = code => { const ta = $('#shCode', el); ta.value = code; ta.hidden = false; ta.focus(); ta.select(); };
       const copy = async (text, ok) => { try { await navigator.clipboard.writeText(text); toast(ok); } catch(e){ showCode(text); toast('Select the text and copy it'); } };
-      const sm = $('#shMove', el); if(sm) sm.addEventListener('change', () => { const r = el.querySelector('input[value=move]'); if(r) r.checked = true; });
+      // a drill this phone can make links for gets the Permanent link part; the other link becomes the one-off copy
+      const paintPerm = () => { const m = kind() === 'move' ? S.moves.find(x => x.id === ($('#shMove', el) || {}).value) : null, box = $('#shPerm', el), html = permLinkHtml(m);
+        box.innerHTML = html; if(html) wirePermLink(box, m, copy, paintPerm, () => openShare({kind: 'move', moveId: m.id}));
+        const one = html ? 'one-off link' : 'link', cl = $('#shCopyLink', el), sl = $('#shLink', el);
+        if(cl) cl.textContent = 'Copy ' + one; if(sl) sl.textContent = 'Send ' + one;
+        $('#shOneOff', el).hidden = !html; };
+      $$('input[name=shk]', el).forEach(r => r.addEventListener('change', paintPerm));
+      const sm = $('#shMove', el); if(sm) sm.addEventListener('change', () => { const r = el.querySelector('input[value=move]'); if(r) r.checked = true; paintPerm(); });
+      paintPerm();
       $('#shCopy', el).addEventListener('click', async () => { const code = await encodeCode(payload()); copy(code, 'Code copied'); });
       const cl = $('#shCopyLink', el); if(cl) cl.addEventListener('click', async () => { const code = await encodeCode(payload()); copy(linkBase()+'#import='+code, 'Link copied'); });
       const sl = $('#shLink', el); if(sl) sl.addEventListener('click', async () => { const code = await encodeCode(payload()); try { await navigator.share({title:label(), text:label()+' from Rugby Team Picker', url: linkBase()+'#import='+code}); } catch(e){ if(e.name!=='AbortError') copy(linkBase()+'#import='+code, 'Link copied'); } });
@@ -4825,6 +4842,138 @@ function openShare(pre){
       });
     });
 }
+/* ---------- PERMANENT DRILL LINKS (docs/drill-permalinks-spec.md) ----------
+   A coach gives a drill one link (…#d=K7QX2M9P) that always shows its latest version, and anyone can watch it without
+   a team. links/<id> is public and holds only the drill; linkOwners/<id> says which team it belongs to; usage/<team>
+   counts the team's live links against its allowance. The drill keeps m.link, which syncs like any other field.
+   This phone remembers what it last wrote to each link (S.sync.links: id → hash) and writes again after a sync when
+   the drill has changed. Deleting a drill queues its link to be stopped (S.sync.linkStop). */
+const LINK_ABC = '23456789ABCDEFGHJKMNPQRSTUVWXYZ', LINK_MAX = 64000, LINK_DEFAULT_LIMIT = 50;
+const newLinkId = () => [...crypto.getRandomValues(new Uint8Array(8))].map(b => LINK_ABC[b % LINK_ABC.length]).join('');
+const linkUrl = id => linkBase() + '#d=' + id;
+const linkIdFromHash = () => ((location.hash.match(/[#&]d=([2-9A-HJKMNP-Z]{8})(?![\w])/i) || [])[1] || '').toUpperCase();
+// what the public link holds: the drill alone, without the team's bookkeeping
+const linkJson = m => { const mm = clone(m); for(const k of ['draft', 'prop', 'peek', 'localOnly', 'app', 'club', 'link', 'forPlayers', 'from', 'linkView', 'linkSaved']) delete mm[k]; return JSON.stringify(mm); };
+const canMakeLink = m => fbOn() && syncing() && !isViewer() && !isGuest() && isDrill(m) && !m.peek && canEditMove(m);
+const linksSeen = () => (S.sync.links = S.sync.links || {});
+const linkFields = (m, json, now) => ({json:{stringValue: json}, name:{stringValue: String(m.name || 'Drill').slice(0, 200)}, at:{integerValue: String(now)}});
+const usageWrite = (z, id, now, n) => ({update:{name: DOCNAME('usage/' + z.group), fields:{last:{stringValue: id}, at:{integerValue: String(now)}}}, updateMask:{fieldPaths: ['last', 'at']},
+  updateTransforms:[{fieldPath: 'links', increment:{integerValue: String(n)}}]});
+// the team's live links and allowance (one read, or two in a club)
+async function linkUsage(z = S.sync){
+  const u = await fb('GET', '/usage/' + z.group).catch(() => null), f = (u && u.fields) || {};
+  let limit = f.limit ? +f.limit.integerValue : 0;
+  if(!limit && z.club){ const c = await fb('GET', '/clubs/' + z.club).catch(() => null); limit = +(c && c.fields && c.fields.linkLimit && c.fields.linkLimit.integerValue || 0); }
+  return {links: +(f.links && f.links.integerValue || 0), limit: limit || LINK_DEFAULT_LIMIT};
+}
+async function makeLink(m){
+  const z = S.sync, json = linkJson(m), now = Date.now();
+  if(json.length >= LINK_MAX){ const e = new Error('This drill is too big for a link.'); e.shown = true; throw e; }
+  const me = tokenUid(await fbToken());
+  for(let tries = 0; tries < 3; tries++){
+    const id = newLinkId();
+    try {
+      await fb('POST', ':commit', {writes:[
+        {update:{name: DOCNAME('links/' + id), fields: Object.assign(linkFields(m, json, now), {revoked:{booleanValue: false}})}, currentDocument:{exists: false}},
+        {update:{name: DOCNAME('linkOwners/' + id), fields:{group:{stringValue: z.group}, club:{stringValue: z.club || ''}, drill:{stringValue: m.id}, by:{stringValue: me}, made:{integerValue: String(now)}}}, currentDocument:{exists: false}},
+        usageWrite(z, id, now, 1)]});
+      m.link = id; linksSeen()[id] = hashStr(json); save(); scheduleAutoSend(); return id;
+    } catch(e){
+      if(e.status === 409 || /ALREADY_EXISTS/.test(e.message)) continue; // that id is taken: pick another
+      if(e.status === 403){
+        if(billState() === 'lapsed'){ e.message = 'Links can’t be made while the subscription has ended.'; e.shown = true; }
+        else { const u = await linkUsage(z).catch(() => null);
+          if(u && u.links >= u.limit){ e.message = `Your team has ${u.links} live links. Stop sharing one, or ask your ${z.club ? 'club admin' : 'site admin'} about more.`; e.shown = true; } }
+      }
+      throw e;
+    }
+  }
+  throw new Error('Could not make a link. Try again.');
+}
+// stop a link: emptied, marked revoked, and the team's count taken down; one already stopped counts as done
+async function revokeLink(id, z = S.sync){
+  const now = Date.now();
+  try { await fb('POST', ':commit', {writes:[{update:{name: DOCNAME('links/' + id), fields:{json:{stringValue: ''}, revoked:{booleanValue: true}, at:{integerValue: String(now)}}},
+    updateMask:{fieldPaths: ['json', 'revoked', 'at']}, currentDocument:{exists: true}}, usageWrite(z, id, now, -1)]}); }
+  catch(e){ if(!e.status) throw e; const d = await fb('GET', '/links/' + id); if(d && !(d.fields.revoked && d.fields.revoked.booleanValue)) throw e; }
+  delete linksSeen()[id];
+}
+async function stopLink(m){ const id = m.link; await revokeLink(id); delete m.link; save(); scheduleAutoSend(); }
+function queueLinkStop(id){ if(!syncing()) return; const z = S.sync; z.linkStop = [...new Set([...(z.linkStop || []), id])]; setTimeout(() => pushLinks().catch(e => console.warn('Links', e)), 500); }
+// after a sync: stop links of deleted drills, and send changed drills to their links
+let LINKS_BUSY = false;
+async function pushLinks(){
+  const z = S.sync; if(LINKS_BUSY || !fbOn() || !z || !z.group || isViewer() || isGuest() || billState() === 'lapsed') return;
+  LINKS_BUSY = true;
+  try {
+    for(const id of [...(z.linkStop || [])]){
+      try { await revokeLink(id, z); } catch(e){ if(!e.status) throw e; console.warn('Link not stopped', id, e); }
+      z.linkStop = (z.linkStop || []).filter(x => x !== id); save(); }
+    const seen = linksSeen();
+    for(const m of S.moves){
+      if(!m.link || !canMakeLink(m) || seen[m.link] === 'x') continue;
+      const json = linkJson(m), h = hashStr(json); if(seen[m.link] === h || json.length >= LINK_MAX) continue;
+      try { await fb('PATCH', `/links/${m.link}?updateMask.fieldPaths=json&updateMask.fieldPaths=name&updateMask.fieldPaths=at&currentDocument.exists=true`, {fields: linkFields(m, json, Date.now())}); seen[m.link] = h; save(); }
+      catch(e){
+        if(!e.status) throw e;
+        const d = await fb('GET', '/links/' + m.link).catch(() => undefined);
+        if(d === null || (d && d.fields.revoked && d.fields.revoked.booleanValue)){ delete seen[m.link]; delete m.link; save(); } // stopped elsewhere (another coach, or the site admin)
+        else if(e.status === 403) seen[m.link] = 'x'; // not this team's link (a copy from elsewhere): leave it alone
+      }
+    }
+  } finally { LINKS_BUSY = false; }
+}
+// the Permanent link part of the Share sheet, for drill m (empty when this phone can't make links)
+function permLinkHtml(m){
+  if(!m || !canMakeLink(m)) return '';
+  const lapsed = billState() === 'lapsed';
+  if(!m.link) return `<div class="field permlink"><div class="field-label">Permanent link</div>
+    <p class="hint">A link that always shows the latest version of this drill. Anyone with it can watch it, without joining the team.</p>
+    ${lapsed ? '<p class="hint err">Links can’t be made while the subscription has ended.</p>' : '<button class="btn wide" id="plMake">Make permanent link</button>'}</div>`;
+  const waiting = linksSeen()[m.link] !== 'x' && linksSeen()[m.link] !== hashStr(linkJson(m));
+  return `<div class="field permlink"><div class="field-label">Permanent link</div>
+    <div class="plurl" id="plUrl">${esc(linkUrl(m.link))}</div>
+    <div class="row-btns">${canShare() ? '<button class="btn" id="plShare">Share</button>' : ''}<button class="btn ${canShare() ? 'ghost' : ''}" id="plCopy">Copy</button><button class="btn ghost" id="plStop">Stop sharing</button></div>
+    <p class="hint">Anyone with this link can watch this drill. It updates when you change the drill.${lapsed ? ' <b>Changes can’t reach it while the subscription has ended.</b>' : waiting ? ' <b>Link not updated yet</b>: it updates on the next sync.' : ''}</p></div>`;
+}
+function wirePermLink(box, m, copy, repaint, reopen){
+  const mk = $('#plMake', box); if(mk) mk.addEventListener('click', async () => { mk.disabled = true; mk.textContent = 'Making the link…';
+    try { const id = await makeLink(m); repaint(); copy(linkUrl(id), 'Permanent link copied'); }
+    catch(e){ toast(e.shown ? e.message : niceErr(e)); repaint(); } });
+  const cp = $('#plCopy', box); if(cp) cp.addEventListener('click', () => copy(linkUrl(m.link), 'Link copied'));
+  const sh = $('#plShare', box); if(sh) sh.addEventListener('click', async () => { try { await navigator.share({title: m.name, text: m.name + ' (Rugby Team Picker drill)', url: linkUrl(m.link)}); } catch(e){ if(e.name !== 'AbortError') copy(linkUrl(m.link), 'Link copied'); } });
+  const st = $('#plStop', box); if(st) st.addEventListener('click', () => askConfirm('Stop sharing this link?', 'Anyone who opens it will see that the drill is no longer shared. You can make a new link later, but this one won’t work again.', 'Stop sharing', async () => {
+    try { await stopLink(m); toast('Link stopped'); } catch(e){ toast(niceErr(e)); } reopen(); }));
+}
+/* Opening a link (#d=<id>): one read of links/<id>, no sign-in, then the drill plays read only, like a starter drill.
+   The last copy opened is kept on the phone for watching with no signal. */
+async function openLinkView(id){
+  try { history.replaceState(null, '', location.pathname + location.search); } catch(e){}
+  const key = 'rtpLink.' + id; let d = null, saved = false, why = '';
+  try {
+    const r = await fetch(`${DOCS()}/links/${id}?key=${FB.apiKey}`);
+    if(r.status === 404 || r.status === 403) why = 'missing';
+    else if(!r.ok) throw new Error('HTTP ' + r.status);
+    else { const f = (await r.json()).fields || {};
+      if(f.revoked && f.revoked.booleanValue){ why = 'revoked'; try { localStorage.removeItem(key); } catch(e){} }
+      else { d = JSON.parse(f.json.stringValue); try { localStorage.setItem(key, f.json.stringValue); } catch(e){} } }
+  } catch(e){ try { const c = localStorage.getItem(key); if(c){ d = JSON.parse(c); saved = true; } } catch(_){} if(!d) why = 'offline'; }
+  if(!why && !isDrill(d)) why = 'missing';
+  if(why){
+    const msg = {revoked: ['No longer shared', 'The coach has stopped sharing this drill.'], missing: ['Link not found', 'This link doesn’t work. Check it was copied in full.'],
+      offline: ['No connection', 'Can’t load this drill without a connection. Try again when you have signal.']}[why];
+    openSheet(`<div class="eyebrow">Shared drill</div><h2>${msg[0]}</h2><p>${msg[1]}</p><button class="btn wide" data-close>OK</button>`, null, afterLinkView);
+    return;
+  }
+  const m = Object.assign(d, {id: 'peek_link_' + id, draft: true, peek: true, linkView: id, linkSaved: saved});
+  const drop = () => { S.moves = S.moves.filter(x => !x.peek); }, before = TAB;
+  goAndReturn(() => { closeSheet(); drop(); showTab('moves'); S.moves.unshift(m); openMove(m.id); tripLabel(); toast(saved ? 'Saved copy (no connection). Tap ▶ to watch' : 'Shared drill. Tap ▶ to watch'); },
+    () => { stopPlay(); drop(); ME.moveId = null; ME.editing = null; tripLabel(); showTab(before); afterLinkView(); }, 'Drills');
+}
+// a phone with no team gets the join screen once it has finished with the link
+function afterLinkView(){ if(fbOn() && !syncing() && !clubsOnPhone().some(c => c.role === 'admin') && $('#gate').hidden) showGate(false); }
+// a coach keeps a copy of a linked drill as their own (a draft in a team)
+function keepLinkedDrill(m){ const d = JSON.parse(linkJson(m)); d.id = uid(); return importDrill(d, null); }
 const baseName = n => String(n||'').replace(/(\s*\(shared\))+$/i, '').trim().toLowerCase();
 
 /* ---------- SHARING ACTIONS ----------
@@ -4904,7 +5053,7 @@ const sendCodeProblem = code => code.length !== 10 ? 'Enter the 10-character sen
    a bundle {type: 'bundle', main, parts} for a page or session, with the team drills and pages a session uses. */
 async function sendDrill(m, code){
   const parts = isDrill(m) ? [] : withParts(m).slice(1).map(y => JSON.parse(drillJson(y)));
-  const body = isDrill(m) ? JSON.stringify(Object.assign({}, m, {localOnly: undefined, draft: undefined, prop: undefined, app: undefined, club: undefined})) : JSON.stringify({type: 'bundle', main: JSON.parse(drillJson(m)), parts});
+  const body = isDrill(m) ? JSON.stringify(Object.assign({}, m, {localOnly: undefined, draft: undefined, prop: undefined, app: undefined, club: undefined, link: undefined})) : JSON.stringify({type: 'bundle', main: JSON.parse(drillJson(m)), parts});
   const z = S.sync || {}, fields = {json:{stringValue: body}, fromGroup:{stringValue: z.groupName || ''}, fromWho:{stringValue: z.who || ''}, at:{integerValue: String(Date.now())}};
   await fb('POST', ':commit', {writes:[{update:{name: DOCNAME(`mailboxes/${code}/items/${uid()}`), fields}, currentDocument:{exists:false}}]});
   S.ui.sendTo = [code].concat((S.ui.sendTo || []).filter(c => c !== code)).slice(0, 6); save();
@@ -5606,6 +5755,7 @@ async function runSync(choices, quiet, auto){
     try { await syncMyDrafts(!extras); } catch(e){ console.warn('Drafts', e); }
     if(extras) try { await refreshMyProposals(); if(libEditor()) await loadProposals(); } catch(e){ console.warn('Proposals', e); }
     if(!isGuest()) try { if(libEditor()) await publishShared(extras); await publishRoster(); await publishSheets(extras).catch(e => { if(e.status !== 403) throw e; }); } catch(e){ if(e.status !== 403) throw e; } // 403: security rules from older versions
+    if(!isGuest()) try { await pushLinks(); } catch(e){ console.warn('Links', e); }
     if(!isGuest() && extras) try { await loadFixtures(); } catch(e){}
     const waiting = extras ? await refreshWaiting().catch(() => 0) : 0;
     if(extras) extrasAt[S.sync.group] = Date.now();
@@ -7544,7 +7694,7 @@ function showHats(){
     ${canHelp() ?'<button class="btn ghost wide" id="hatHelp">Help for coaches and admins</button>' : ''}
     <p class="hint">A code can join you to a team or club, make you a coach or admin, or link your child: it does whatever it was made for.</p>
     <p class="hint">Each role has its own tabs. Coaches, team admins, club admins, players and parents each see only their own tools.</p>
-    <p class="hint" style="text-align:center">Version 30 Nov 2026, 14:53</p>`,
+    <p class="hint" style="text-align:center">Version 2 Dec 2026, 09:17</p>`,
     el => {
       $$('[data-hat]', el).forEach(b => b.addEventListener('click', () => { const [kind, id] = b.dataset.hat.split('|'); setHat(hs.find(x => x.kind === kind && x.id === id)); }));
       $('#hatJoin', el).addEventListener('click', () => { closeSheet(); showGate(true); });
@@ -8265,6 +8415,12 @@ const HELP = [
   ['Share a drill with the coaches or players', '', 'coach|moves', `<ul><li><b>Share with coaches</b> (on the drill’s card) sends it to the other coaches. <b>Move to drafts</b> takes it back off their phones.</li>
     <li><b>Share with players</b> lets players and parents watch it (they can’t change it). They get it the next time they open the app.</li>
     <li><b>Send to another team</b> needs that team’s send code (on their Team tab).</li></ul>`],
+  ['Share a drill with a permanent link', '', 'coach|moves', `<p>Open the drill’s <b>Share</b> and tap <b>Make permanent link</b>. Anyone with the link can watch the drill, without the app or joining the team, and it always shows your latest version: change the drill and the link updates on the next sync.</p>
+    <ul><li><b>Stop sharing</b> (on the same Share sheet) stops it working. Anyone who opens it then sees that it’s no longer shared. Deleting the drill stops its link too.</li>
+    <li>Each team can have 50 live links. Stopping one frees a space; ask your club admin if you need more.</li>
+    <li>While the subscription has ended, links keep playing but can’t be made or updated.</li>
+    <li>Drills show shirt numbers, not players’ names. If you’ll share a drill by link, keep children’s names out of its name and notes.</li></ul>
+    <p>The other links (<b>Copy one-off link</b>, file or code) are copies of the drill as it is now: later changes don’t reach them.</p>`],
   ['Add a player to the squad', '', 'coach|squad', `<p>On the <b>Squad</b> tab, type the name and tap Add. It goes to the other coaches on its own shortly afterwards. A child has to be in the squad before a parent can be linked to them.</p>`],
   ['Link a parent to a child', 'Team admin', 'admin|admin team', `<p><b>Admin → Unlinked</b>, then <b>Invite parent</b> next to the child. That sends the child’s code. When the parent enters it (tap the heading at the top → <b>Enter a code</b>), they join the team already linked to that child.</p>
     <p>If the parent has already joined with the team’s parent code, they show under <b>Parents waiting to be linked</b>: pick their child from <b>Link to…</b>.</p>
@@ -8384,7 +8540,7 @@ async function sendSupport(place, topic, msg, email){
   const id = now + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(36).padStart(2, '0')).join('');
   await fb('POST', ':commit', {writes: [{update: {name: DOCNAME('support/' + id), fields: {kind: sv(place.kind), club: sv(place.club), group: sv(place.group),
     name: sv(place.name), who: sv(place.who), topic: sv(topic), msg: sv(msg), email: sv(email), by: sv(uid), at: {integerValue: String(now)}, status: sv('new'),
-    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('30 Nov 2026, 14:53'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
+    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('2 Dec 2026, 09:17'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
     currentDocument: {exists: false}}]});
 }
 // this phone's requests and their answers, newest first
@@ -8971,7 +9127,11 @@ function checkJoinLink(){ if(fbOn() && /join=/.test(location.hash)) showGate(syn
 // coaches take in the group's changes (e.g. a deleted selection) on open, and on coming back to the app after a while
 const syncQuietly = () => syncing() && !isViewer() ? runSync(null, true, true) : checkInboxQuietly();
 // a phone with no team gets the join screen, unless it's a club admin's (their club tabs need no team)
-if(fbOn() && !syncing() && !clubsOnPhone().some(c => c.role === 'admin')) showGate(false); else { checkJoinLink(); if(fbOn()) setTimeout(syncQuietly, 1200); }
+// a permanent drill link (#d=<id>) plays first; a phone with no team gets the join screen after it
+const LINK_AT_START = fbOn() ? linkIdFromHash() : '';
+if(LINK_AT_START) openLinkView(LINK_AT_START);
+window.addEventListener('hashchange', () => { const id = fbOn() && linkIdFromHash(); if(id) openLinkView(id); });
+if(fbOn() && !syncing() && !clubsOnPhone().some(c => c.role === 'admin')){ if(!LINK_AT_START) showGate(false); } else { checkJoinLink(); if(fbOn()) setTimeout(syncQuietly, 1200); }
 document.addEventListener('visibilitychange', () => {
   if(document.visibilityState === 'hidden') return sendOnHide();
   if(fbOn() && syncing() && Date.now() - (S.sync.lastSync || 0) > 5 * 60e3) syncQuietly(); else scheduleAutoSend();

@@ -120,7 +120,7 @@ input,select,textarea{width:100%;background:var(--panel2);color:var(--ink);borde
     <p class="hint">Codes are 10 letters or digits; capitals, spaces and dashes are sorted out for you. Random codes leave out I, O, 0 and 1 so they're easy to read out. Changing a join code copies the team's teams and moves to the new code and deletes the old one; coaches are asked for the new code on their next sync and keep everything. Changing a send code moves any waiting moves across; phones pick up the new send code on their next sync.</p>
     </section>
   </div>
-  <p class="hint" style="text-align:center">Version 30 Nov 2026, 14:53</p>
+  <p class="hint" style="text-align:center">Version 2 Dec 2026, 09:17</p>
 </main>
 <script>
 (() => {
@@ -231,14 +231,46 @@ function billWire(el, doc, label, done){
   el.querySelector('[data-bclear]')?.addEventListener('click', () => { if(confirm(`Stop billing ${label}? It will be always on, with no date.`)) save(0, `${label}: not billed.`); });
 }
 
+/* ---------- permanent drill links (docs/drill-permalinks-spec.md) ----------
+   usage/<team> = {links, limit?}: a team's live links and its own allowance; clubs/<id>.linkLimit is the allowance for
+   each team in the club without its own; otherwise 50. Stop all revokes every link the team owns (linkOwners). */
+const LINK_DEFAULT = 50;
+async function linkUsageAll(){ const out = {}; for(const d of await list('/usage').catch(() => [])) out[idOf(d)] = d.fields || {}; return out; }
+const linksHtml = (u, clubLimit) => { const own = +(u?.limit?.integerValue || 0), lim = own || clubLimit || LINK_DEFAULT, n = +(u?.links?.integerValue || 0);
+  return `<div class="field"><div class="field-label">Permanent drill links</div>
+    <div class="row"><input type="number" min="0" max="1000" data-llim value="${own || ''}" placeholder="${clubLimit || LINK_DEFAULT}" aria-label="Link allowance" style="width:90px"><button class="btn ghost sm" data-lsave>Save allowance</button>${n ? '<button class="btn danger sm" data-lstop>Stop all links</button>' : ''}</div>
+    <p class="hint"><b${n >= lim ? ' class="err"' : ''}>${n} of ${lim}</b> live links.${own ? '' : ` Allowance from ${clubLimit ? 'the club' : 'the default'}; set one here for this team only.`}</p></div>`; };
+function linksWire(el, code, name, done){
+  el.querySelector('[data-lsave]')?.addEventListener('click', async () => {
+    const v = el.querySelector('[data-llim]').value.trim(), n = Math.round(+v);
+    if(v !== '' && !(n >= 0 && n <= 1000)) return status('The allowance is a number from 0 to 1000.', 'err');
+    try { await commit([{update: {name: NAME('usage/' + code), fields: v === '' ? {} : {limit: {integerValue: String(n)}}}, updateMask: {fieldPaths: ['limit']}, updateTransforms: [{fieldPath: 'links', increment: {integerValue: '0'}}]}]);
+      status(v === '' ? `${name}: link allowance back to the club's or the default.` : `${name}: up to ${n} live links.`, 'ok'); }
+    catch(e){ status(e.message, 'err'); }
+    await done();
+  });
+  el.querySelector('[data-lstop]')?.addEventListener('click', async () => {
+    if(!confirm(`Stop every permanent drill link of ${name}? Anyone who opens one will see it is no longer shared. Coaches can make new ones.`)) return;
+    try {
+      const r = await fb('POST', ':runQuery', {structuredQuery: {from: [{collectionId: 'linkOwners'}], where: {fieldFilter: {field: {fieldPath: 'group'}, op: 'EQUAL', value: str(code)}}}}) || [];
+      const ids = r.filter(x => x.document).map(x => idOf(x.document)), now = String(Date.now());
+      await commit([...ids.map(id => ({update: {name: NAME('links/' + id), fields: {json: str(''), revoked: {booleanValue: true}, at: {integerValue: now}}}, updateMask: {fieldPaths: ['json', 'revoked', 'at']}, currentDocument: {exists: true}})),
+        {update: {name: NAME('usage/' + code), fields: {links: {integerValue: '0'}, at: {integerValue: now}}}, updateMask: {fieldPaths: ['links', 'at']}}]);
+      status(`${name}: ${ids.length} link${ids.length === 1 ? '' : 's'} stopped.`, 'ok');
+    } catch(e){ status(e.message, 'err'); }
+    await done();
+  });
+}
+
 /* ---------- clubs ----------
    clubs/<id> = {name}; a team joins a club with groups/<code>.club and a clubs/<id>/teams/<code> = {name} entry (which
    is what the club's parents and admins can list). Club admins are invited with a single-use invite {club, role: admin}. */
+async function clubLinkLimits(){ const out = {}; for(const d of await list('/clubs').catch(() => [])) out[idOf(d)] = +(d.fields?.linkLimit?.integerValue || 0); return out; }
 async function clubNames(){ const out = {}; for(const d of await list('/clubs').catch(() => [])) out[idOf(d)] = d.fields?.name?.stringValue || ''; return out; }
 async function loadClubs(){
   const box = $('#clubs'); box.innerHTML = '<p class="muted">Loading clubs…</p>';
   try {
-    const clubs = await list('/clubs'), groups = await list('/groups'), asks = await renewAsks();
+    const clubs = await list('/clubs'), groups = await list('/groups'), asks = await renewAsks(), usage = await linkUsageAll();
     const name = d => d.fields?.name?.stringValue || '(no name)';
     const sel = $('#nClub'); sel.innerHTML = '<option value="">No club</option>' + clubs.map(c => `<option value="${idOf(c)}">${esc(name(c))}</option>`).join('');
     box.innerHTML = clubs.length ? '' : '<p class="muted">No clubs yet.</p>';
@@ -253,9 +285,19 @@ async function loadClubs(){
         <div class="field"><div class="field-label">Club admins · ${admins.length}</div>${admins.length ? `<table class="members"><tbody>${admins.map(m => `<tr><td>${esc(m.fields?.who?.stringValue || '(no name)')}<small>${m.fields?.device?.stringValue ? esc(m.fields.device.stringValue) + ' · ' : ''}ID ${esc(idOf(m).slice(0, 8))} · joined ${when(m.fields?.at?.integerValue)}</small></td><td><button class="btn ghost sm" data-crm="${idOf(m)}">Remove</button></td></tr>`).join('')}</tbody></table>` : '<p class="hint">None yet.</p>'}
           <p class="hint">Parents who joined with the club code: ${members.length - admins.length}. On an iPhone, Safari and the home-screen app are listed separately.</p></div>
         ${billHtml(+(c.fields?.paidUntil?.integerValue || 0), asks['club:' + id])}
+        <div class="field"><div class="field-label">Permanent drill links</div>
+          <div class="row"><input type="number" min="0" max="1000" data-clim value="${+(c.fields?.linkLimit?.integerValue || 0) || ''}" placeholder="${LINK_DEFAULT}" aria-label="Links per team" style="width:90px"><button class="btn ghost sm" data-clsave>Save links per team</button></div>
+          <p class="hint">${teams.reduce((n, g) => n + +(usage[idOf(g)]?.links?.integerValue || 0), 0)} live links across the club's teams. Each team can have ${+(c.fields?.linkLimit?.integerValue || 0) || LINK_DEFAULT}, unless its own card says otherwise.</p></div>
         <div class="row"><button class="btn" data-cinv>Invite club admin</button><button class="btn ghost" data-cren>Rename</button><button class="btn danger" data-cdel>Delete club</button></div>`;
       const run = async fn => { el.querySelectorAll('button').forEach(b => b.disabled = true); try { await fn(); } catch(e){ status(e.message, 'err'); } await loadClubs(); load(); };
       billWire(el, 'clubs/' + id, name(c), loadClubs);
+      el.querySelector('[data-clsave]').addEventListener('click', async () => {
+        const v = el.querySelector('[data-clim]').value.trim(), n = Math.round(+v);
+        if(v !== '' && !(n >= 1 && n <= 1000)) return status('Links per team is a number from 1 to 1000.', 'err');
+        try { await commit([{update: {name: NAME('clubs/' + id), fields: v === '' ? {} : {linkLimit: {integerValue: String(n)}}}, updateMask: {fieldPaths: ['linkLimit']}, currentDocument: {exists: true}}]);
+          status(`${name(c)}: ${v === '' ? 'the default ' + LINK_DEFAULT : n} links per team.`, 'ok'); }
+        catch(e){ status(e.message, 'err'); }
+        await loadClubs(); load(); });
       el.querySelectorAll('[data-crm]').forEach(b => b.addEventListener('click', () => { if(confirm('Remove this club admin? That phone can no longer manage the club.')) run(async () => { await commit([del(`clubs/${id}/members/${b.dataset.crm}`)]); status('Club admin removed.', 'ok'); }); }));
       el.querySelectorAll('[data-out]').forEach(b => b.addEventListener('click', () => run(async () => {
         await commit([{update:{name: NAME('groups/' + b.dataset.out), fields:{}}, updateMask:{fieldPaths:['club']}, currentDocument:{exists:true}}, del(`clubs/${id}/teams/${b.dataset.out}`)]);
@@ -330,7 +372,7 @@ async function load(){
   loadSwitches(); loadActivate();
   const keepMsg = $('#status').textContent; if(!keepMsg) status('Loading teams…');
   try {
-    const docs = await list('/groups'), box = $('#groups'), boxesByGroup = {}, clubs = await clubNames(), asks = await renewAsks();
+    const docs = await list('/groups'), box = $('#groups'), boxesByGroup = {}, clubs = await clubNames(), asks = await renewAsks(), usage = await linkUsageAll(), clubLimits = await clubLinkLimits();
     for(const m of await list('/mailboxes').catch(() => [])){ const g = m.fields?.group?.stringValue; if(g) (boxesByGroup[g] = boxesByGroup[g] || []).push(idOf(m)); }
     $('#gCount').textContent = `Teams · ${docs.length}`;
     box.innerHTML = docs.length ? '' : '<p class="muted">No teams yet.</p>';
@@ -346,6 +388,7 @@ async function load(){
         <div class="codes"><span>Join code</span><b>${fmt(code)}</b><span>Send code</span><b>${mail ? fmt(mail) : '<span class="muted" style="font:inherit;letter-spacing:0;text-transform:none">made on the first sync</span>'}</b></div>
         ${was.length ? `<p class="hint">Previous join codes: ${was.map(fmt).join(', ')}</p>` : ''}
         ${f.club?.stringValue ? `<p class="hint">Club: ${esc(clubs[f.club.stringValue] || 'missing club')} (billed through the club, on the Clubs tab)</p>` : billHtml(+(f.paidUntil?.integerValue || 0), asks['team:' + code])}
+        ${linksHtml(usage[code], clubLimits[f.club?.stringValue || ''] || 0)}
         <details class="members" data-members><summary>People · checking…</summary><div class="mlist"></div></details>
         ${mail ? `<p class="hint" data-inbox>Inbox: checking…</p><div class="row" data-fix hidden><button class="btn" data-a="repair">Repair inbox</button></div>` : ''}
         ${(boxesByGroup[code] || []).filter(b => b !== mail).map(b => `<p class="hint err" data-stray="${esc(b)}">Send code ${fmt(b)} also leads to this team, but its coaches look in ${mail ? fmt(mail) : 'no inbox'}, so moves sent to ${fmt(b)} never reach them. Checking…</p>
@@ -361,6 +404,7 @@ async function load(){
           status(`${name} now picks ${on ? 'adult' : 'junior'} positions.`, 'ok'); }
         catch(err){ e.target.checked = !on; status(err.message, 'err'); } finally { e.target.disabled = false; } });
       if(!f.club?.stringValue) billWire(el, 'groups/' + code, name, load);
+      linksWire(el, code, name, load);
       showMembers(code, el);
       el.querySelectorAll('[data-stray]').forEach(p => list(`/mailboxes/${p.dataset.stray}/items`).then(w => {
         p.textContent = p.textContent.replace('Checking…', w.length ? `${w.length} move${w.length>1?'s':''} waiting there.` : 'Nothing waiting there.'); }).catch(() => {}));
