@@ -3346,13 +3346,27 @@ function pdfNotes(doc, src){
   endPara();
 }
 // an animation as rows of stills, from where doc.y is
+/* Each animation in a PDF gets its permanent link, so it can be watched moving from the PDF (sent on WhatsApp, say).
+   The team's own animation without one gets one made now, by whoever may make links; if that fails (the team's
+   allowance is used up, no signal) the rest of this PDF doesn't try again and the coach is told once. Copies from the
+   club or starter library have no link of their own. */
+async function pdfLinkFor(doc, m){
+  const own = S.moves.find(x => x.id === m.id && !x.peek);
+  if(!own) return m.linkView || '';
+  if(own.link) return own.link;
+  if(doc.noNewLinks || !canMakeLink(own) || billState() === 'lapsed') return '';
+  try { return await makeLink(own); }
+  catch(e){ doc.noNewLinks = true; toast((e.shown ? e.message : niceErr(e)) + ' The PDF has stills only for animations without a link.'); return ''; }
+}
 async function pdfAnim(doc, m, heading){
   const CW = PDF_W - 2 * PDF_M, n = 4, gap = 8, cw = (CW - gap * (n - 1)) / n, ch = cw * 88 / 62, scale = 3, W = Math.round(cw * scale), H = Math.round(ch * scale);
   // the heading and all its rows of stills on one page, or (too many for a page) the heading and the first row
-  const all = m ? Math.ceil(stillFrames(m).length / n) * (ch + 22) + 70 : 30;
-  doc.room(all > PDF_H - 2 * PDF_M - 20 ? ch + 92 : all); doc.y += 6;
+  const link = m ? await pdfLinkFor(doc, m) : '';
+  const all = m ? Math.ceil(stillFrames(m).length / n) * (ch + 22) + 70 + (link ? 16 : 0) : 30;
+  doc.room(all > PDF_H - 2 * PDF_M - 20 ? ch + 108 : all); doc.y += 6;
   if(!m){ doc.para('Animation no longer there', {size: 12, bold: true, color: '.5 .5 .5'}); return; }
   doc.para(heading || 'Animation: ' + m.name, {size: 13, bold: true}); doc.y += 2;
+  if(link){ doc.rich([{t: 'Watch it move: ', b: true}, {t: linkUrl(link), url: linkUrl(link)}], {size: 10}); doc.y += 2; }
   if(m.desc) { doc.para(m.desc, {size: 10}); doc.y += 2; }
   const np = iconIds(m).filter(i => i !== 'ball').length;
   doc.para(`${clsName(catOf(m))} · ${np} player${np === 1 ? '' : 's'}${m.icons.ball ? ' + ball' : ''} · ${secs(framesOf(m))}. Faded lines show where each run goes; solid lines show the run so far.`, {size: 8.5, color: '.4 .4 .4'});
@@ -7694,7 +7708,7 @@ function showHats(){
     ${canHelp() ?'<button class="btn ghost wide" id="hatHelp">Help for coaches and admins</button>' : ''}
     <p class="hint">A code can join you to a team or club, make you a coach or admin, or link your child: it does whatever it was made for.</p>
     <p class="hint">Each role has its own tabs. Coaches, team admins, club admins, players and parents each see only their own tools.</p>
-    <p class="hint" style="text-align:center">Version 2 Dec 2026, 09:17</p>`,
+    <p class="hint" style="text-align:center">Version 2 Dec 2026, 10:00</p>`,
     el => {
       $$('[data-hat]', el).forEach(b => b.addEventListener('click', () => { const [kind, id] = b.dataset.hat.split('|'); setHat(hs.find(x => x.kind === kind && x.id === id)); }));
       $('#hatJoin', el).addEventListener('click', () => { closeSheet(); showGate(true); });
@@ -8420,6 +8434,7 @@ const HELP = [
     <li>Each team can have 50 live links. Stopping one frees a space; ask your club admin if you need more.</li>
     <li>While the subscription has ended, links keep playing but can’t be made or updated.</li>
     <li>Drills show shirt numbers, not players’ names. If you’ll share a drill by link, keep children’s names out of its name and notes.</li></ul>
+    <p>A training plan or drill sheet sent as a PDF puts each animation’s permanent link under it, so it can be watched moving from the PDF (on WhatsApp, say). Animations without a link get one when you make the PDF.</p>
     <p>The other links (<b>Copy one-off link</b>, file or code) are copies of the drill as it is now: later changes don’t reach them.</p>`],
   ['Add a player to the squad', '', 'coach|squad', `<p>On the <b>Squad</b> tab, type the name and tap Add. It goes to the other coaches on its own shortly afterwards. A child has to be in the squad before a parent can be linked to them.</p>`],
   ['Link a parent to a child', 'Team admin', 'admin|admin team', `<p><b>Admin → Unlinked</b>, then <b>Invite parent</b> next to the child. That sends the child’s code. When the parent enters it (tap the heading at the top → <b>Enter a code</b>), they join the team already linked to that child.</p>
@@ -8540,7 +8555,7 @@ async function sendSupport(place, topic, msg, email){
   const id = now + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(36).padStart(2, '0')).join('');
   await fb('POST', ':commit', {writes: [{update: {name: DOCNAME('support/' + id), fields: {kind: sv(place.kind), club: sv(place.club), group: sv(place.group),
     name: sv(place.name), who: sv(place.who), topic: sv(topic), msg: sv(msg), email: sv(email), by: sv(uid), at: {integerValue: String(now)}, status: sv('new'),
-    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('2 Dec 2026, 09:17'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
+    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('2 Dec 2026, 10:00'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
     currentDocument: {exists: false}}]});
 }
 // this phone's requests and their answers, newest first
