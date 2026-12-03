@@ -469,13 +469,14 @@ body.romove #edPlayers, body.romove #edBanner, body.romove #edPasses, body.romov
 .rdbadge small{font-weight:500;font-size:12px;opacity:.9}
 .rdbadge .rdx{pointer-events:auto;border:0;background:rgba(255,255,255,.2);color:#fff;width:26px;height:26px;border-radius:50%;font-size:13px;cursor:pointer;flex:none}
 .pitch .qdord{pointer-events:none}
-body.qd #edPlayers, body.qd #showChip, body.qd #edPasses, body.qd #edHint, body.qd #edBanner, body.qd #tPrev, body.qd #tNext, body.qd #tCount{display:none!important}
+body.qd #edPlayers, body.qd #showChip, body.qd #edPasses, body.qd #edHint, body.qd #edBanner, body.qd #tPrev, body.qd #tNext, body.qd:not(.tut) #tCount{display:none!important}
 body.romove #edQuick, body.romove #qdBar, body.romove #qdTray{display:none!important}
 /* Show me how (the tutorial): its card, and the pulse on what to tap */
 .tutcard{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 12px;min-height:60px;background:var(--accent);color:var(--accent-ink)}
 .tut-t{flex:1 1 200px;min-width:0;font-size:14.5px;font-weight:600;line-height:1.25}
 .tut-t small{display:block;font:700 11px/1.3 var(--body);letter-spacing:.06em;text-transform:uppercase;opacity:.75}
 .tut-n{display:inline-block;width:20px;height:20px;line-height:20px;border-radius:50%;background:var(--accent-ink);color:var(--accent);font-style:normal;font-size:12px;text-align:center}
+.tutcard.insheet{min-height:0;border-radius:10px;margin:0 0 8px;font-size:14.5px;font-weight:600;line-height:1.25;display:block}
 .tut-b{flex:none;display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
 .tutcard .chip{background:rgba(0,0,0,.15);border-color:rgba(0,0,0,.25);color:var(--accent-ink)}
 .tutcard .chip.on{background:var(--accent-ink);color:var(--accent)}
@@ -485,7 +486,7 @@ body.tut #moveEditor .toolrow, body.tut #edEdit, body.tut #qdHint{display:none!i
 .pitch .turing{fill:none;stroke:#4C9BFF;stroke-width:.6;pointer-events:none;transform-box:fill-box;transform-origin:center;animation:turing 1.1s ease-in-out infinite}
 @keyframes turing{0%,100%{transform:scale(1)}50%{transform:scale(1.35)}}
 .pitch .tuspot{fill:var(--accent);stroke:#1A1405;stroke-width:.25;pointer-events:none}
-.pitch .tuline{fill:none;stroke:#fff;stroke-width:.7;stroke-dasharray:1.4 1.2;stroke-linecap:round;opacity:.9;pointer-events:none}
+.pitch .tuline{fill:none;stroke:var(--accent);stroke-width:.7;stroke-dasharray:1.4 1.2;stroke-linecap:round;opacity:.9;pointer-events:none}
 @media (prefers-reduced-motion: reduce){.tupulse,.pitch .turing{animation:none}.tupulse{box-shadow:0 0 0 3px #4C9BFF}}
 .fcount small{display:block;font:600 9.5px/1 var(--body);color:var(--muted);letter-spacing:.08em;text-transform:uppercase;margin-top:2px}
 
@@ -4128,6 +4129,7 @@ function qdTap(id){
   if(id.startsWith('c:')){ const c = coneById(m, id.slice(2));       // a cone is a spot to put a shirt on, or to run to
     if(c && ((q.step === 'place' && q.pick) || (q.step === 'trace' && q.sel.size))) return void qdTapEmpty(c.x, c.y);
     return showCone(id.slice(2)); }
+  id = tuBall(id);
   const pid = id.startsWith('i:') ? id.slice(2) : id.split(':')[1];   // the rings at each end of a path count as the shirt
   qdRewind();
   if(q.step === 'ball'){ if(pid !== 'ball') qdPass(pid); return; }
@@ -4170,6 +4172,7 @@ function qdDragStart(id){
   const m = curMove(), q = ME.qd; q.skip = false; q.as = null;
   // when drawing runs, a touch on a cone with a shirt standing on it is a touch on that shirt (the cone sits on top)
   if(q.step === 'trace' && id.startsWith('c:') && Math.round(ME.frame) === 0){ const c = coneById(m, id.slice(2)), on = c && iconIds(m).find(s => s !== 'ball' && samePt(posAt(m.icons[s], 0), [c.x, c.y])); if(on) id = q.as = 'i:' + on; }
+  if(tuBall(id) !== id) id = q.as = tuBall(id);
   if(!id.startsWith('i:') || id === 'i:ball'){ qdSnap(); return false; }   // cones, path ends and a loose ball drag as in the frame editor
   const pid = id.slice(2);
   if(qdRewind()){ q.skip = true; toast('Back at the start. Go again'); return true; }
@@ -4225,7 +4228,7 @@ function qdAct(a){
   if(a === 'undo') return qdUndo();
   if(a === 'next') return qdStep(q.step === 'place' ? 'trace' : 'ball');
   if(a === 'play'){ q.sel.clear(); renderQd(); ME.frame = 0; return play(); }
-  if(a === 'timing') return showMoveIcon('ball');
+  if(a === 'timing'){ if(tuOn()) qdSnap(); showMoveIcon('ball'); const tc = $('.tutcard', sheetEl); if(tc) tc.scrollIntoView({block: 'center'}); return; }
   if(a === 'desel'){ q.sel.clear(); q.pick = null; renderQd(); renderMoveLayer(); return; }
   qdSnap(); qdRewind();
   if(a === 'remove'){ for(const s of sel) removeIcon(m, s); q.sel.clear(); fitFrames(m); }
@@ -4310,9 +4313,9 @@ $('#edQuick').addEventListener('click', () => { const m = curMove(); if(!m || ro
    The coach makes a real animation in Quick draw while a card says what to do next. It's a practice one (m.practice,
    with m.peek and m.draft), so it's never synced or listed, and it's gone after a restart, until they choose Keep.
    Nothing records which step they're on: the current step is the first whose ok() isn't true of the animation yet, so
-   Undo steps back by itself. TU = {id, ids: the three shirts, played, named, slid}; null when there's no tutorial. */
+   Undo steps back by itself. TU = {id, ids: the three shirts, played, again (played after the delays), named, slid}; null when there's no tutorial. */
 let TU = null;
-const TU_AT = [[18, 80], [32, 92], [46, 97]], TU_TO = [null, [35, 72], [49, 74]];
+const TU_AT = [[18, 80], [32, 92], [46, 97]], TU_TO = [[30, 76], [35, 72], [49, 74]];
 const tuMove = () => TU && S.moves.find(m => m.id === TU.id && m.practice) || null;
 const tuOn = () => { const m = tuMove(); return !!m && curMove() === m; };
 // the scrum-half, fly-half and (inside) centre: every team size has them, whatever number they wear
@@ -4321,10 +4324,12 @@ function tuStart(){
   endTrips(); if(syncing()) S.ui.libKind = 'anims';
   const cats = CLS().map(c => c[0]), m = newDrill(cats.includes('backs') ? 'backs' : cats[0]);
   Object.assign(m, {name: 'Practice animation', draft: true, peek: true, practice: true});
-  ME.editId = m.id; TU = {id: m.id, ids: [9, 10, 12].map(s => String(shirtFor(s))), played: false, named: false, slid: false};
+  ME.editId = m.id; TU = {id: m.id, ids: [9, 10, 12].map(s => String(shirtFor(s))), played: false, again: false, named: false, slid: false};
   showTab('moves'); openMove(m.id, true);
   ME.qd.pick = tuPick(m); renderQd(); renderMoveLayer();
 }
+// in the Runs step, a touch on the ball someone is holding is a touch on their shirt (the ball sits on top of it)
+function tuBall(id){ const c = id === 'i:ball' && tuOn() && ME.qd.step === 'trace' ? carrierAt(curMove(), 0) : ''; return c ? 'i:' + c : id; }
 // the shirt the placing steps start with selected: the first one, then whichever Quick draw moves on to
 function tuPick(m){ const i = TU.ids.findIndex(id => !m.icons[id]); if(i < 1) return i ? null : TU.ids[0]; return qdTrayIds(m).find(n => +n > +TU.ids[i - 1]) || null; }
 // forget the practice animation (thrown away, or the coach has gone to another animation or team)
@@ -4352,21 +4357,29 @@ function tuSteps(m){
     say: q.pick === id ? [[`Tap the pitch to place <b>${id}</b> (click the yellow marker)`, `Tap again to place <b>${id}</b> (it’s now selected)`, `Tap the pitch to place <b>${id}</b>`][i]]
       : [q.pick ? `<b>${q.pick}</b> is now selected, so tap shirt <b>${id}</b> to select it` : `Tap shirt <b>${id}</b> under the pitch to select it`, `#qdTray [data-qp="${id}"]`],
     skip: () => placeShirt(m, id, ...TU_AT[i]), back: () => removeIcon(m, id)});
-  const run = (id, i) => ({at: 'trace', ok: ran(id), ring: id, line: has(id) ? [posAt(m.icons[id], 0), TU_TO[i]] : null,
-    say: [`${TU.slid === id ? 'The pitch slid because the drag started on the grass. ' : ''}Press on shirt <b>${id}</b> and drag along the dashed line.`],
+  const run = (id, i, why = '') => ({at: 'trace', ok: ran(id), ring: id, line: has(id) ? [posAt(m.icons[id], 0), TU_TO[i]] : null,
+    say: [`${TU.slid === id ? 'The pitch slid because the drag started on the grass. ' : ''}Press on shirt <b>${id}</b> and drag along the dashed line${why}.`],
     skip: () => { drawRun(m, id, [posAt(m.icons[id], 0), TU_TO[i]], 0, SPEEDS[2][1]); fitFrames(m); }, back: () => { clearRun(m, id); fitFrames(m); }});
-  const alone = q.sel.size === 1 && q.sel.has(C);
+  // set off n frames later (Starts after goes up two frames, half a second, a tap)
+  const delay = (id, n, say) => { const alone = q.sel.size === 1 && q.sel.has(id); return {at: 'trace', ok: ran(id) && moveWindow(m.icons[id], L).s >= n, ring: alone ? null : id,
+    say: alone ? [say, '#qdChips [data-qa="w+"]']
+      : q.sel.size ? [`Tap <b>Deselect</b>, then tap shirt <b>${id}</b>.`, '#qdChips [data-qa="desel"]'] : [`Tap shirt <b>${id}</b> to select it.`],
+    skip: () => { setMoveStart(m, id, n); fitFrames(m); }, back: () => { setMoveStart(m, id, 0); fitFrames(m); }}; };
+  const play = (key, say) => ({at: 'ball', play: key, ok: TU[key], say: [say, '#qdChips [data-qa="play"]'], skip: () => { TU[key] = true; }, back: () => { TU[key] = false; }});
+  // the second player (who catches the first pass) keeps the ball for n frames
+  const ch = getChain(m), held = passed ? ch.steps[1].hold : 0, hold = n => { const c = getChain(m); if(c && c.steps[1]){ c.steps[1].hold = n; setChain(m, c); fitFrames(m); } };
   return [place(A, 0), place(B, 1), place(C, 2), run(B, 1), run(C, 2),
-    {at: 'trace', ok: ran(C) && moveWindow(m.icons[C], L).s > 0, ring: alone ? null : C,
-      say: alone ? [`Tap <b>+</b> next to <b>Starts after</b>, so #${C} sets off half a second later.`, '#qdChips [data-qa="w+"]']
-        : q.sel.size ? [`Tap <b>Deselect</b>, then tap shirt <b>${C}</b>.`, '#qdChips [data-qa="desel"]'] : [`Tap shirt <b>${C}</b> to select it.`],
-      skip: () => { setMoveStart(m, C, 2); fitFrames(m); }, back: () => { setMoveStart(m, C, 0); fitFrames(m); }},
+    delay(C, 2, `Tap <b>+</b> next to <b>Starts after</b>, so #${C} sets off half a second later.`),
     {at: 'ball', ok: passed, ring: right ? TU.ids[ps.length] : null,
       say: !right ? [`The order should be ${TU.ids.join(' → ')}. Tap <b>Undo</b> and try again.`, '#qdUndo']
         : ps.length ? [`Now tap <b>${TU.ids[ps.length]}</b>, who catches the pass.`] : [`Tap <b>${A}</b>, who starts with the ball.`],
       skip: () => { if(m.icons.ball) removeIcon(m, 'ball'); for(const id of TU.ids) passTo(m, id); fitFrames(m); },
       back: () => { if(m.icons.ball) removeIcon(m, 'ball'); fitFrames(m); }},
-    {at: 'ball', ok: TU.played, say: ['Tap <b>Play ▶</b> and watch it to the end.', '#qdChips [data-qa="play"]'], skip: () => { TU.played = true; }, back: () => { TU.played = false; }},
+    play('played', 'Tap <b>Play ▶</b> and watch it to the end. The frame number is at the end of the bar.'),
+    run(A, 0, `, so #${A} supports after passing`),
+    delay(A, 4, `Tap <b>+</b> until it says <b>Starts after 1 s</b>, so #${A} passes before running.`),
+    {at: 'ball', hold: true, ok: held >= 4, say: [`Now delay ${B}’s pass. Tap <b>Timing</b>.`, '#qdChips [data-qa="timing"]'], skip: () => hold(4), back: () => hold(2)},
+    play('again', `Tap <b>Play ▶</b> again and watch the frame number. ${passed ? `#${B} now passes at frame <b>${chainFrames(ch)[1] + held + 1}</b>.` : ''}`),
     {at: '', ok: TU.named, say: ['Tap the name at the top, give it a name and tap <b>Save</b>. Keep children’s names out of it.', '#edTitle'], skip: () => { TU.named = true; }, back: () => { TU.named = false; }}];
 }
 function tuNow(m){ const st = tuSteps(m), i = st.findIndex(s => !s.ok); return {i, n: st.length, s: i < 0 ? null : st[i]}; }
@@ -4399,7 +4412,14 @@ function tuOverlay(m){
     + (s.ring && m.icons[s.ring] ? ring(iconPos(m, s.ring, ME.frame)) : '');
 }
 // play reached the end: that's the Play step, if everything before it is done
-function tuPlayed(){ if(!tuOn()) return; const m = curMove(), st = tuSteps(m); if(!TU.played && st.slice(0, 7).every(s => s.ok)){ TU.played = true; tuRender(); } }
+function tuPlayed(){ if(!tuOn()) return; const {s} = tuNow(curMove()); if(s && s.play){ TU[s.play] = true; tuRender(); } }
+// in the Timing sheet, which covers the card: say what to change there, then to close it
+function tuTiming(box, m){
+  if(!tuOn() || !qdOn()) return; const was = tuNow(m).s; tuRender(); if(!was || !(was.hold || was.play === 'again')) return;
+  const b = TU.ids[1], plus = $('[data-st="hold:1:1"]', box), t = was.hold ? plus : $('.sheetx'), at = plus && plus.closest('.step'); if(!at) return;
+  at.insertAdjacentHTML('beforebegin', `<div class="tutcard insheet">${was.hold ? `Tap <b>+</b> until #${b} holds it for <b>4</b> frames. Each frame is a quarter of a second.` : 'That’s the pass delayed. Tap <b>×</b> to close this.'}</div>`);
+  if(t) t.classList.add('tupulse');
+}
 $('#tuCard').addEventListener('click', e => { const b = e.target.closest('[data-tu]'), m = tuMove(); if(!b || !m) return;
   const a = b.dataset.tu; if(a === 'keep') return tuKeep(); if(a === 'throw') return tuThrow(); if(a === 'exit') return tuExit();
   const {i, n, s: now} = tuNow(m), back = a === 'back';
@@ -4852,7 +4872,7 @@ function renderChain(box, m){
       return h; }).join('') + `</div>`;
   }
   html += shirts.length ? `<div class="row-btns"><button class="btn ghost" id="chAdd">${ch ? 'Add pass' : 'Start: first player has the ball'}</button>${ch ? `<button class="btn ghost" id="chKick">Add kick / let go</button>` : ''}</div>` : `<p class="hint">Add shirts to the drill first.</p>`;
-  box.innerHTML = html;
+  box.innerHTML = html; tuTiming(box, m);
 
   const commit = c => { setChain(m, c); save(); renderMoveLayer(); renderChain(box, m); };
   $$('[data-smv]', box).forEach(b => b.addEventListener('click', () => { const [i, d] = b.dataset.smv.split(':').map(Number), c = getChain(m); if(chainSwap(c, i, i + d)) commit(c); }));
@@ -7888,7 +7908,7 @@ function showHats(){
     ${canHelp() ?'<button class="btn ghost wide" id="hatHelp">Help for coaches and admins</button>' : ''}
     <p class="hint">A code can join you to a team or club, make you a coach or admin, or link your child: it does whatever it was made for.</p>
     <p class="hint">Each role has its own tabs. Coaches, team admins, club admins, players and parents each see only their own tools.</p>
-    <p class="hint" style="text-align:center">Version 3 Dec 2026, 13:41</p>`,
+    <p class="hint" style="text-align:center">Version 3 Dec 2026, 13:57</p>`,
     el => {
       $$('[data-hat]', el).forEach(b => b.addEventListener('click', () => { const [kind, id] = b.dataset.hat.split('|'); setHat(hs.find(x => x.kind === kind && x.id === id)); }));
       $('#hatJoin', el).addEventListener('click', () => { closeSheet(); showGate(true); });
@@ -8792,7 +8812,7 @@ async function sendSupport(place, topic, msg, email){
   const id = now + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(36).padStart(2, '0')).join('');
   await fb('POST', ':commit', {writes: [{update: {name: DOCNAME('support/' + id), fields: {kind: sv(place.kind), club: sv(place.club), group: sv(place.group),
     name: sv(place.name), who: sv(place.who), topic: sv(topic), msg: sv(msg), email: sv(email), by: sv(uid), at: {integerValue: String(now)}, status: sv('new'),
-    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('3 Dec 2026, 13:41'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
+    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('3 Dec 2026, 13:57'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
     currentDocument: {exists: false}}]});
 }
 // this phone's requests and their answers, newest first
