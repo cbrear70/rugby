@@ -471,6 +471,22 @@ body.romove #edPlayers, body.romove #edBanner, body.romove #edPasses, body.romov
 .pitch .qdord{pointer-events:none}
 body.qd #edPlayers, body.qd #showChip, body.qd #edPasses, body.qd #edHint, body.qd #edBanner, body.qd #tPrev, body.qd #tNext, body.qd #tCount{display:none!important}
 body.romove #edQuick, body.romove #qdBar, body.romove #qdTray{display:none!important}
+/* Show me how (the tutorial): its card, and the pulse on what to tap */
+.tutcard{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 12px;min-height:60px;background:var(--accent);color:var(--accent-ink)}
+.tut-t{flex:1 1 200px;min-width:0;font-size:14.5px;font-weight:600;line-height:1.25}
+.tut-t small{display:block;font:700 11px/1.3 var(--body);letter-spacing:.06em;text-transform:uppercase;opacity:.75}
+.tut-n{display:inline-block;width:20px;height:20px;line-height:20px;border-radius:50%;background:var(--accent-ink);color:var(--accent);font-style:normal;font-size:12px;text-align:center}
+.tut-b{flex:none;display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+.tutcard .chip{background:rgba(0,0,0,.15);border-color:rgba(0,0,0,.25);color:var(--accent-ink)}
+.tutcard .chip.on{background:var(--accent-ink);color:var(--accent)}
+body.tut #moveEditor .toolrow, body.tut #edEdit, body.tut #qdHint{display:none!important}
+.tupulse{animation:tupulse 1.1s ease-in-out infinite}
+@keyframes tupulse{0%,100%{box-shadow:0 0 0 2px #4C9BFF}50%{box-shadow:0 0 0 6px rgba(76,155,255,.55)}}
+.pitch .turing{fill:none;stroke:#4C9BFF;stroke-width:.6;pointer-events:none;transform-box:fill-box;transform-origin:center;animation:turing 1.1s ease-in-out infinite}
+@keyframes turing{0%,100%{transform:scale(1)}50%{transform:scale(1.35)}}
+.pitch .tuspot{fill:var(--accent);stroke:#1A1405;stroke-width:.25;pointer-events:none}
+.pitch .tuline{fill:none;stroke:#fff;stroke-width:.7;stroke-dasharray:1.4 1.2;stroke-linecap:round;opacity:.9;pointer-events:none}
+@media (prefers-reduced-motion: reduce){.tupulse,.pitch .turing{animation:none}.tupulse{box-shadow:0 0 0 3px #4C9BFF}}
 .fcount small{display:block;font:600 9.5px/1 var(--body);color:var(--muted);letter-spacing:.08em;text-transform:uppercase;margin-top:2px}
 
 /* sheet */
@@ -614,6 +630,7 @@ body.romove #edQuick, body.romove #qdBar, body.romove #qdTray{display:none!impor
           <button class="chip" id="edStraight">Straighten</button>
           <button class="chip" id="edDone">Done</button>
         </div>
+        <div class="tutcard" id="tuCard" role="status" aria-live="polite" hidden></div>
         <div class="qdbar" id="qdBar" hidden>
           <div class="qdsteps">
             <button class="qdstep" data-qs="place"><b>1</b>Place</button>
@@ -2145,7 +2162,7 @@ function wireStarter(el){
 }
 // who may change an animation at all; and every animation opens read-only until Edit is tapped (ME.editId), so nothing
 // is changed by accident. A new animation opens ready to edit.
-const canEditMove = (m = curMove()) => !!m && !isViewer() && !m.peek && !(curated() && !m.draft);
+const canEditMove = (m = curMove()) => !!m && !isViewer() && (!m.peek || m.practice) && !(curated() && !m.draft);
 const roMove = (m = curMove()) => !canEditMove(m) || ME.editId !== m.id;
 const drillJson = m => { const mm = Object.assign({}, m); for(const k of ['draft', 'prop', 'peek', 'localOnly', 'app', 'club']) delete mm[k]; return JSON.stringify(mm); };
 const propChanged = m => !!(m.prop && m.prop.hash && m.prop.hash !== hashStr(drillJson(m)));
@@ -2689,6 +2706,7 @@ function renderMoves(){
   el.innerHTML = `${grp ? kindTabs('anims') + clsFilter(cur, k => all.filter(m => !k || catOf(m) === k).length) : `<div class="cattabs" role="tablist">${CLS().map(([k,l]) => { const n = all.filter(m => catOf(m) === k).length; return `<button role="tab" data-tabcat="${k}" aria-selected="${k===cur}">${esc(l)}${n ? `<small>${n}</small>` : ''}</button>`; }).join('')}</div>`}
     ${props.length ? `<div class="section-h"><span>Proposed to the team · ${props.length}</span><span>Waiting for you</span></div>${props.map(propCard).join('')}` : ''}
     <button class="btn wide" id="newMove">New ${catName ? catName.toLowerCase() + ' ' : ''}${grp ? 'animation' : 'drill'}</button>
+    <button class="btn ghost wide" id="tuGo" style="margin-top:8px">Show me how</button>
     ${grp ? '<p class="hint">Animations show players moving on the pitch. Add them to drills, with notes and links, to use them in training plans.</p>' : ''}
     ${grp ? `<div class="section-h"><span>${cur8 ? 'My drafts' : 'Drafts'} · ${drafts.length}</span><span>Only you see these</span></div>
       ${drafts.length ? drafts.map(card).join('') : `<p class="hint">${cur8 ? (grp ? 'New animations' : 'New drills') + ' start here. When one is ready, tap Propose to the team: a training coach adds it to the team’s animations or sends it back with comments.' : (grp ? 'New animations' : 'New drills') + ' start here. Nobody else sees a draft until you tap Share with coaches.'}</p>`}` : ''}
@@ -2699,6 +2717,7 @@ function renderMoves(){
   wireLibTabs(el);
   $$('[data-tabcat]', el).forEach(b => b.addEventListener('click', () => { S.ui.drillCat = b.dataset.tabcat; save(); renderMoves(); }));
   wireStarter(el);
+  $('#tuGo').addEventListener('click', tuStart);
   $('#newMove').addEventListener('click', () => {
     const m = newDrill(cur || 'backs'); ME.editId = m.id; save();
     openMove(m.id, true);
@@ -3858,7 +3877,7 @@ function unshareMove(m){
   askConfirm(`Move ${m.name} back to drafts?`, `It will be removed from the other coaches’ phones in ${S.sync.groupName}. You keep it here as a draft.`, 'Move to drafts',
     () => { unshareDrill(m); save(); renderMoves(); toast(`${m.name} is a draft again. Sync to take it off the other coaches’ phones.`); });
 }
-function openMove(id, quick){ if(ME.editId !== id) ME.editId = null; ME.moveId = id; ME.frame = 0; ME.editing = null; stopPlay(); if(quick) qdStart('place'); else ME.qd = null; renderMoves(); requestAnimationFrame(()=>{ moveCtl.refresh(); zoomMove(); }); }
+function openMove(id, quick){ if(TU && id !== TU.id) tuDrop(); if(ME.editId !== id) ME.editId = null; ME.moveId = id; ME.frame = 0; ME.editing = null; stopPlay(); if(quick) qdStart('place'); else ME.qd = null; renderMoves(); requestAnimationFrame(()=>{ moveCtl.refresh(); zoomMove(); }); }
 function zoomMove(){ const m = curMove(); if(!m) return; let xs=[], ys=[]; for(const id of iconIds(m)) for(let k=0;k<framesOf(m);k++){ const p = iconPos(m,id,k); xs.push(p[0]); ys.push(p[1]); }
   for(const c of m.cones || []){ xs.push(c.x); ys.push(c.y); }
   if(!xs.length){ moveCtl.focusBox(0,50,70,110); } else moveCtl.focusBox(Math.min(...xs)-10, Math.min(...ys)-10, Math.max(...xs)+10, Math.max(...ys)+10); syncEdFit(); }
@@ -3867,7 +3886,7 @@ $('#movePitch').addEventListener('pointerup', () => setTimeout(syncEdFit, 0));
 $('#edTripBar').addEventListener('click', () => tripBack());
 $('#edEdit').addEventListener('click', () => { const m = curMove(); if(!m) return; stopPlay(); ME.editing = null; ME.runSel = null;
   ME.editId = roMove(m) ? m.id : null; if(ME.editId && !iconIds(m).length) qdStart('place'); else ME.qd = null; save(); renderEditor(); toast(ME.editId ? 'Editing: tap Done when you’ve finished' : 'Saved. Read-only again'); });
-$('#edBack').addEventListener('click', () => { if(tripBack()) return; stopPlay(); ME.moveId = null; ME.editing = null; renderMoves(); });
+$('#edBack').addEventListener('click', () => { if(tuOn()) return tuExit(); if(tripBack()) return; stopPlay(); ME.moveId = null; ME.editing = null; renderMoves(); });
 // the drill's Back button says where it goes when the drill was opened from a training plan
 // opened from a drill, a plan or a list to come back to: a full-width Back bar across the top, as well as the arrow
 function tripLabel(){
@@ -4229,7 +4248,7 @@ function qdAct(a){
 function renderQd(){
   const on = qdOn(), bar = $('#qdBar'), tray = $('#qdTray');
   bar.hidden = !on; tray.hidden = !on || ME.qd.step !== 'place';
-  if(!on) return;
+  if(!on) return tuRender();
   const m = curMove(), q = ME.qd, t = team(), L = lastOf(m);
   for(const s of [...q.sel]) if(!m.icons[s]) q.sel.delete(s);
   if(q.pick && m.icons[q.pick]) q.pick = null;
@@ -4257,11 +4276,12 @@ function renderQd(){
     chips = (m.icons.ball ? chip('noball', 'No ball') + (cs.length > 1 ? chip('timing', 'Timing') : '') : '') + (shirts.length ? chip('play', 'Play ▶', ' on') : '');
   }
   $('#qdHint').innerHTML = hint; $('#qdChips').innerHTML = chips;
-  if(tray.hidden) return;
+  if(tray.hidden) return tuRender();
   const left = qdTrayIds(m), groups = [['all', 'Whole<br>team'], ['fwd', 'Forwards'], ['backs', 'Backs'], ['lineout', 'Lineout']];
   tray.innerHTML = groups.map(([k, l]) => `<button class="qdgrp" data-qg="${k}">+ ${l}</button>`).join('')
     + (left.length ? left.map(n => { const p = playerAt(t, +n); return `<button class="qdshirt${q.pick === n ? ' on' : ''}" data-qp="${n}" aria-pressed="${q.pick === n}" aria-label="Shirt ${n}">${miniShirt(n, moveColor(m, n), 34)}<small>${p ? esc(surname(p.name)) : esc(posName(+n).split(' ').pop())}</small></button>`; }).join('')
       : '<span class="qdnone">Everyone is on the pitch</span>');
+  tuRender();
 }
 // what Quick draw adds on top of the pitch: the line being drawn, and the passing order
 function qdOverlay(m){
@@ -4285,6 +4305,116 @@ $('#qdTray').addEventListener('click', e => { if(!qdOn()) return; const g = e.ta
 $('#edQuick').addEventListener('click', () => { const m = curMove(); if(!m || roMove(m)) return; stopPlay();
   if(qdOn()) ME.qd = null; else qdStart(iconIds(m).some(i => i !== 'ball') ? 'trace' : 'place');
   renderEditor(); toast(ME.qd ? 'Quick draw: place, draw runs, set the ball' : 'Fine-tune: frames, speeds and pauses'); });
+
+/* ---------- Show me how: the interactive tutorial ----------
+   The coach makes a real animation in Quick draw while a card says what to do next. It's a practice one (m.practice,
+   with m.peek and m.draft), so it's never synced or listed, and it's gone after a restart, until they choose Keep.
+   Nothing records which step they're on: the current step is the first whose ok() isn't true of the animation yet, so
+   Undo steps back by itself. TU = {id, ids: the three shirts, played, named, slid}; null when there's no tutorial. */
+let TU = null;
+const TU_AT = [[18, 80], [32, 92], [46, 97]], TU_TO = [null, [35, 72], [49, 74]];
+const tuMove = () => TU && S.moves.find(m => m.id === TU.id && m.practice) || null;
+const tuOn = () => { const m = tuMove(); return !!m && curMove() === m; };
+// the scrum-half, fly-half and (inside) centre: every team size has them, whatever number they wear
+function tuStart(){
+  if(tuMove()){ endTrips(); showTab('moves'); if(!tuOn()) openMove(TU.id, true); return; }
+  endTrips(); if(syncing()) S.ui.libKind = 'anims';
+  const cats = CLS().map(c => c[0]), m = newDrill(cats.includes('backs') ? 'backs' : cats[0]);
+  Object.assign(m, {name: 'Practice animation', draft: true, peek: true, practice: true});
+  ME.editId = m.id; TU = {id: m.id, ids: [9, 10, 12].map(s => String(shirtFor(s))), played: false, named: false, slid: false};
+  showTab('moves'); openMove(m.id, true);
+  ME.qd.pick = tuPick(m); renderQd(); renderMoveLayer();
+}
+// the shirt the placing steps start with selected: the first one, then whichever Quick draw moves on to
+function tuPick(m){ const i = TU.ids.findIndex(id => !m.icons[id]); if(i < 1) return i ? null : TU.ids[0]; return qdTrayIds(m).find(n => +n > +TU.ids[i - 1]) || null; }
+// forget the practice animation (thrown away, or the coach has gone to another animation or team)
+function tuDrop(){ if(!TU) return; S.moves = S.moves.filter(m => m.id !== TU.id || !m.practice); if(ME.moveId === TU.id){ stopPlay(); ME.moveId = null; ME.qd = null; } TU = null; tuRender(); }
+function tuKeep(){
+  const m = tuMove(); if(!m) return; stopPlay();
+  delete m.peek; delete m.practice; if(!syncing()) delete m.draft;
+  TU = null; ME.moveId = null; ME.qd = null; ME.editId = null; ME.editing = null; S.ui.drillCat = catOf(m);
+  tuRender(); save(); renderMoves(); toast(syncing() ? `${m.name} is in your drafts` : `${m.name} is in your drills`);
+}
+function tuThrow(){ tuDrop(); save(); renderMoves(); toast('Practice animation thrown away'); }
+function tuExit(){
+  const m = tuMove(); if(!m || !iconIds(m).length) return tuThrow();
+  stopPlay();
+  openSheet(`<div class="eyebrow">Tutorial</div><h2>Stop the tutorial?</h2><p class="muted">Keep what you’ve made so far${syncing() ? ' as a draft only you can see' : ''}, or throw it away.</p>
+    <div class="row-btns"><button class="btn" id="tuK">${syncing() ? 'Keep as a draft' : 'Keep it'}</button><button class="btn danger" id="tuT">Throw away</button></div><button class="btn ghost wide" data-close>Carry on with the tutorial</button>`,
+    el => { $('#tuK', el).addEventListener('click', () => { closeSheet(); tuKeep(); }); $('#tuT', el).addEventListener('click', () => { closeSheet(); tuThrow(); }); });
+}
+// Each step: at = the Quick draw step it's done in; ok = is it done; say = [what to do, what to pulse]; skip does it; back undoes it.
+// ring / spot / line = what to show on the pitch.
+function tuSteps(m){
+  const [A, B, C] = TU.ids, q = ME.qd || {sel: new Set()}, L = lastOf(m), has = id => !!m.icons[id], ran = id => has(id) && runsOf(m.icons[id], L).length > 0;
+  const ps = carries(m).map(c => c.p), right = ps.every((p, i) => i > 2 || p === TU.ids[i]), passed = ps.length >= 3 && right;
+  const place = (id, i) => ({at: 'place', ok: has(id), spot: q.pick === id ? TU_AT[i] : null,
+    say: q.pick === id ? [[`Tap the pitch to place <b>${id}</b> (click the yellow marker)`, `Tap again to place <b>${id}</b> (it’s now selected)`, `Tap the pitch to place <b>${id}</b>`][i]]
+      : [q.pick ? `<b>${q.pick}</b> is now selected, so tap shirt <b>${id}</b> to select it` : `Tap shirt <b>${id}</b> under the pitch to select it`, `#qdTray [data-qp="${id}"]`],
+    skip: () => placeShirt(m, id, ...TU_AT[i]), back: () => removeIcon(m, id)});
+  const run = (id, i) => ({at: 'trace', ok: ran(id), ring: id, line: has(id) ? [posAt(m.icons[id], 0), TU_TO[i]] : null,
+    say: [`${TU.slid === id ? 'The pitch slid because the drag started on the grass. ' : ''}Press on shirt <b>${id}</b> and drag along the dashed line.`],
+    skip: () => { drawRun(m, id, [posAt(m.icons[id], 0), TU_TO[i]], 0, SPEEDS[2][1]); fitFrames(m); }, back: () => { clearRun(m, id); fitFrames(m); }});
+  const alone = q.sel.size === 1 && q.sel.has(C);
+  return [place(A, 0), place(B, 1), place(C, 2), run(B, 1), run(C, 2),
+    {at: 'trace', ok: ran(C) && moveWindow(m.icons[C], L).s > 0, ring: alone ? null : C,
+      say: alone ? [`Tap <b>+</b> next to <b>Starts after</b>, so #${C} sets off half a second later.`, '#qdChips [data-qa="w+"]']
+        : q.sel.size ? [`Tap <b>Deselect</b>, then tap shirt <b>${C}</b>.`, '#qdChips [data-qa="desel"]'] : [`Tap shirt <b>${C}</b> to select it.`],
+      skip: () => { setMoveStart(m, C, 2); fitFrames(m); }, back: () => { setMoveStart(m, C, 0); fitFrames(m); }},
+    {at: 'ball', ok: passed, ring: right ? TU.ids[ps.length] : null,
+      say: !right ? [`The order should be ${TU.ids.join(' → ')}. Tap <b>Undo</b> and try again.`, '#qdUndo']
+        : ps.length ? [`Now tap <b>${TU.ids[ps.length]}</b>, who catches the pass.`] : [`Tap <b>${A}</b>, who starts with the ball.`],
+      skip: () => { if(m.icons.ball) removeIcon(m, 'ball'); for(const id of TU.ids) passTo(m, id); fitFrames(m); },
+      back: () => { if(m.icons.ball) removeIcon(m, 'ball'); fitFrames(m); }},
+    {at: 'ball', ok: TU.played, say: ['Tap <b>Play ▶</b> and watch it to the end.', '#qdChips [data-qa="play"]'], skip: () => { TU.played = true; }, back: () => { TU.played = false; }},
+    {at: '', ok: TU.named, say: ['Tap the name at the top, give it a name and tap <b>Save</b>. Keep children’s names out of it.', '#edTitle'], skip: () => { TU.named = true; }, back: () => { TU.named = false; }}];
+}
+function tuNow(m){ const st = tuSteps(m), i = st.findIndex(s => !s.ok); return {i, n: st.length, s: i < 0 ? null : st[i]}; }
+// the card, and the pulse on the button to tap. Called when Quick draw's bar is redrawn, never while a finger is drawing.
+function tuRender(){
+  const on = tuOn() && qdOn(), card = $('#tuCard'); document.body.classList.toggle('tut', on); card.hidden = !on;
+  $$('.tupulse').forEach(x => x.classList.remove('tupulse')); if(!on) return;
+  const m = curMove(), {i, n, s} = tuNow(m), q = ME.qd;
+  if(!s){
+    card.innerHTML = `<div class="tut-t"><small>Finished</small><span>That’s an animation. ${!syncing() ? 'Keep it, or throw it away?' : `If you keep it, it’s a draft only you can see. When it’s ready, tap <b>${curated() ? 'Propose to the team' : 'Share with coaches'}</b> on its card.`}</span></div>
+      <div class="tut-b"><button class="chip" data-tu="back">Back</button><button class="chip on" data-tu="keep">${syncing() ? 'Keep as a draft' : 'Keep it'}</button><button class="chip" data-tu="throw">Throw away</button></div>`;
+    return;
+  }
+  let [txt, sel] = s.say;
+  if(s.at && q.step !== s.at){   // in another of Quick draw's steps: go to the right one first
+    const [num, name] = {place: [1, 'Place'], trace: [2, 'Runs'], ball: [3, 'Ball']}[s.at];
+    sel = `#qdBar [data-qs="${s.at}"]`; txt = `NEXT: Tap <b><i class="tut-n">${num}</i> ${name}</b>`;
+  }
+  card.innerHTML = `<div class="tut-t"><small>Step ${i + 1} of ${n}</small><span>${txt}</span></div>
+    <div class="tut-b">${i ? '<button class="chip" data-tu="back">Back</button>' : ''}<button class="chip" data-tu="skip">Skip</button><button class="chip" data-tu="exit">Exit</button></div>`;
+  const t = $(sel || '#qdTray .qdshirt.on'); if(!t) return; if(sel) t.classList.add('tupulse');
+  const tray = $('#qdTray'); if(tray.contains(t)) tray.scrollLeft += t.getBoundingClientRect().left - tray.getBoundingClientRect().left - (tray.clientWidth - t.offsetWidth) / 2;
+}
+// what the tutorial shows on the pitch: where to put a shirt, which shirt to touch, the line to draw
+function tuOverlay(m){
+  if(!tuOn() || ME.playing || ME.qd.trail) return ''; const {s} = tuNow(m); if(!s || s.at !== ME.qd.step) return '';
+  const ring = ([x, y]) => `<circle class="turing" cx="${x}" cy="${y}" r="3"/>`;
+  return (s.spot ? ring(s.spot) + `<circle class="tuspot" cx="${s.spot[0]}" cy="${s.spot[1]}" r="1.6"/>` : '')
+    + (s.line ? `<polyline class="tuline" points="${s.line.map(p => p.join(',')).join(' ')}"/><circle class="tuspot" cx="${s.line[1][0]}" cy="${s.line[1][1]}" r="1"/>` : '')
+    + (s.ring && m.icons[s.ring] ? ring(iconPos(m, s.ring, ME.frame)) : '');
+}
+// play reached the end: that's the Play step, if everything before it is done
+function tuPlayed(){ if(!tuOn()) return; const m = curMove(), st = tuSteps(m); if(!TU.played && st.slice(0, 7).every(s => s.ok)){ TU.played = true; tuRender(); } }
+$('#tuCard').addEventListener('click', e => { const b = e.target.closest('[data-tu]'), m = tuMove(); if(!b || !m) return;
+  const a = b.dataset.tu; if(a === 'keep') return tuKeep(); if(a === 'throw') return tuThrow(); if(a === 'exit') return tuExit();
+  const {i, n, s: now} = tuNow(m), back = a === 'back';
+  // Back: undo the step before and go to it; with the passes part done, start those again instead
+  const s = !back ? now : now && i === 6 && m.icons.ball ? now : tuSteps(m)[(now ? i : n) - 1];
+  if(!s) return; stopPlay(); TU.slid = false;
+  if(s.at && ME.qd.step !== s.at) qdStep(s.at);
+  qdRewind(); qdSnap(); (back ? s.back : s.skip)(); ME.qd.sel.clear(); ME.qd.pick = ME.qd.step === 'place' ? tuPick(m) : null; qdChanged(); });
+// a drag in the Runs step that only slid the pitch: say why, and put the pitch back so the line to draw is in view
+let tuView = null;
+$('#movePitch').addEventListener('pointerdown', () => { tuView = tuOn() && ME.qd && ME.qd.step === 'trace' ? $('#movePitch').getAttribute('viewBox') : null; }, true);
+$('#movePitch').addEventListener('pointerup', () => { const was = tuView; tuView = null; if(!was) return;
+  setTimeout(() => { if(!tuOn() || !qdOn()) return; const a = was.split(' ').map(Number), b = $('#movePitch').getAttribute('viewBox').split(' ').map(Number), {s} = tuNow(curMove());
+    const slid = Math.abs(a[2] - b[2]) < .5 && Math.abs(a[3] - b[3]) < .5 && Math.hypot(a[0] - b[0], a[1] - b[1]) > 1;
+    if(slid && s && s.line){ TU.slid = s.ring; tuRender(); moveCtl.focusBox(0, 50, 70, 110); renderMoveLayer(); } }, 0); });
 
 function renderEditor(){
   const m = curMove();
@@ -4353,7 +4483,7 @@ function renderMoveLayer(){
     if(isEd) edTok = tok; else if(!hideTok) toks += tok; // ball is last in iconIds, so it draws on top
   }
   const cones = (m.cones || []).map(c => coneSVG(c, !!ME.editing)).join('');
-  moveCtl.layer.innerHTML = paths + toks + edTok + cones + dots + (qd ? qdOverlay(m) : '') + rdOverlay(m); // cones on top (small grab area) so one under a shirt can still be moved
+  moveCtl.layer.innerHTML = paths + toks + edTok + cones + dots + (qd ? qdOverlay(m) + tuOverlay(m) : '') + rdOverlay(m); // cones on top (small grab area) so one under a shirt can still be moved
   syncShowChip();
   if(iconIds(m).length) $('#edHint').textContent = ME.editing ? 'Tap another shirt to switch, Done to finish' : `Tap a shirt for its path · double-tap to edit · ${framesOf(m)} frames`;
 }
@@ -4373,7 +4503,7 @@ function play(){
   const step = now => {
     if(!ME.playing) return;
     ME.frame += (now-last) / (FRAME_MS/ME.speed); last = now;
-    if(ME.frame >= endF){ if(ME.loop) ME.frame = 0; else { ME.frame = endF; ME.playing = false; if(qdOn()) qdRewindSoon(); } }
+    if(ME.frame >= endF){ tuPlayed(); if(ME.loop) ME.frame = 0; else { ME.frame = endF; ME.playing = false; if(qdOn()) qdRewindSoon(); } }
     renderMoveLayer(); updateTransport();
     if(ME.playing) ME.raf = requestAnimationFrame(step);
   };
@@ -4449,11 +4579,11 @@ $('#edTitle').addEventListener('click', () => {
     <div class="field"><div class="field-label">Classification</div><div class="cats" id="mvCat">${CLS().map(([k,l]) => `<button type="button" class="chip${catOf(m)===k?' on':''}" data-cat="${k}">${esc(l)}</button>`).join('')}</div></div>
     <div class="field"><label class="field-label" for="mvFrames">Length</label><select id="mvFrames">${[...Array(17)].map((_,i) => 20 + i*5).map(n => `<option value="${n}"${n===framesOf(m)?' selected':''}>${n} frames · ${secs(n)}${n===20?' (standard)':''}</option>`).join('')}</select>
       <p class="hint">Extra frames are added at the end: everyone holds their last position until you give them more to do. Shortening cuts frames off the end.</p></div>
-    ${syncing() && !curated() ? `<label class="check"><input type="checkbox" id="mvPlayers"${m.forPlayers ? ' checked' : ''}> Share with players and parents</label>
+    ${syncing() && !curated() && !m.practice ? `<label class="check"><input type="checkbox" id="mvPlayers"${m.forPlayers ? ' checked' : ''}> Share with players and parents</label>
       <p class="hint">They can watch it but not change it. They see it shortly${m.draft ? ', once it is shared with the coaches' : ''}.</p>` : ''}
     <div class="row-btns"><button class="btn" id="mvSave">Save</button><button class="btn ghost" data-close>Cancel</button></div>
-    <button class="btn ghost" id="mvShare">Share this drill</button>
-    ${fbOn() && !curated() ? '<button class="btn ghost" id="mvSend">Send to another team</button>' : ''}`,
+    ${m.practice ? '' : '<button class="btn ghost" id="mvShare">Share this drill</button>'}
+    ${fbOn() && !curated() && !m.practice ? '<button class="btn ghost" id="mvSend">Send to another team</button>' : ''}`,
     el => {
       let cat = catOf(m);
       $$('[data-cat]', el).forEach(b => b.addEventListener('click', () => { cat = b.dataset.cat; $$('[data-cat]', el).forEach(x => x.classList.toggle('on', x === b)); }));
@@ -4462,8 +4592,9 @@ $('#edTitle').addEventListener('click', () => {
         updateDrill(m, {name: $('#mvName', el).value, desc: $('#mvDesc', el).value, cat, frames: +$('#mvFrames', el).value, forPlayers: fp ? fp.checked : undefined});
         S.ui.drillCat = cat; if(ME.frame > lastOf(m)) ME.frame = lastOf(m);
         if(fpChanged) forPlayersToast(m);
+        if(tuOn()) TU.named = true;
         save(); closeSheet(); renderEditor(); });
-      $('#mvShare', el).addEventListener('click', () => openShare({kind:'move', moveId:m.id}));
+      const sh = $('#mvShare', el); if(sh) sh.addEventListener('click', () => openShare({kind:'move', moveId:m.id}));
       const sg = $('#mvSend', el); if(sg) sg.addEventListener('click', () => sendToGroup(m));
     });
 });
@@ -5872,7 +6003,7 @@ const GROUP_COLOURS = ['#3FB6E8', '#B98CF5', '#F0883E', '#4FD1A5', '#F06BA8', '#
 const groupColour = code => { let h = 7; for(const c of String(code||'')) h = (h * 31 + c.charCodeAt(0)) >>> 0; return GROUP_COLOURS[h % GROUP_COLOURS.length]; };
 const groupsOnPhone = () => (syncing() ? [{code: S.sync.group, name: S.sync.groupName, active: true, teams: S.teams.length}] : [])
   .concat(Object.entries(S.parked || {}).map(([code, w]) => ({code, name: w.sync.groupName, lastSync: w.sync.lastSync, teams: w.teams.length})));
-function parkGroup(){ S.parked = S.parked || {}; const w = {}; for(const k of WORKSPACE) w[k] = S[k]; S.parked[S.sync.group] = w; }
+function parkGroup(){ tuDrop(); S.parked = S.parked || {}; const w = {}; for(const k of WORKSPACE) w[k] = S[k]; S.parked[S.sync.group] = w; }
 
 /* ---------- TEAM MEMBERSHIP ACTIONS ----------
    Joining, switching, leaving and re-coding teams on this phone, kept apart from the screens like the other actions:
@@ -7757,7 +7888,7 @@ function showHats(){
     ${canHelp() ?'<button class="btn ghost wide" id="hatHelp">Help for coaches and admins</button>' : ''}
     <p class="hint">A code can join you to a team or club, make you a coach or admin, or link your child: it does whatever it was made for.</p>
     <p class="hint">Each role has its own tabs. Coaches, team admins, club admins, players and parents each see only their own tools.</p>
-    <p class="hint" style="text-align:center">Version 3 Dec 2026, 13:12</p>`,
+    <p class="hint" style="text-align:center">Version 3 Dec 2026, 13:41</p>`,
     el => {
       $$('[data-hat]', el).forEach(b => b.addEventListener('click', () => { const [kind, id] = b.dataset.hat.split('|'); setHat(hs.find(x => x.kind === kind && x.id === id)); }));
       $('#hatJoin', el).addEventListener('click', () => { closeSheet(); showGate(true); });
@@ -8468,7 +8599,9 @@ function renderAdminTab(){
    they ask their coach or team admin in person. */
 const canHelp = () => hatsOnPhone().some(x => x.kind === 'coach' || x.kind === 'club');
 const HELP = [
-  ['Tutorial: your first animation', '', 'coach|moves', `<p>Make a short move, step by step: <b>9 passes to 10, 10 passes to 12</b>. It’s easiest on a computer with a mouse.</p>
+  ['Tutorial: your first animation', '', 'coach|moves', `<p>Make a short move, step by step: <b>9 passes to 10, 10 passes to 12</b>. It’s easiest on a computer with a mouse. In a smaller team the shirt numbers differ: use your scrum-half, fly-half and a centre.</p>
+    <p><button type="button" class="btn" data-tugo>Show me how</button></p>
+    <p>That takes you through it in the app, one step at a time. Or follow the steps here:</p>
     <p><b>Place the players</b></p>
     <ol><li>Open <b>Drills → Animations</b> and tap <b>New animation</b>. To file it under a classification, pick that first. Only ones already in use are shown; you can also set it when you name the animation.</li>
     <li>Tap shirt <b>9</b> under the pitch (scroll the shirts sideways if you can’t see it), then tap where 9 starts.</li>
@@ -8634,7 +8767,8 @@ function showHelp(){
       ? '<button class="btn ghost wide" id="hlpSupport">Contact support</button>'
       : '<p class="hint">Ask your team admin. Team admins in a club ask their club admin, who can contact support.</p>'}</div>`}
     <button class="btn ghost wide" data-close>Done</button>`,
-    el => { const sp = $('#hlpSupport', el); if(sp) sp.addEventListener('click', () => showSupport());
+    el => { $$('[data-tugo]', el).forEach(b => b.addEventListener('click', () => { closeSheet(); tuStart(); }));
+      const sp = $('#hlpSupport', el); if(sp) sp.addEventListener('click', () => showSupport());
       const q = $('#hlpQ', el); q.addEventListener('input', () => {
       const w = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean); let n = 0;
       $$('[data-h]', el).forEach(d => { const hit = w.every(x => d.textContent.toLowerCase().includes(x)); d.hidden = !hit; n += hit; d.open = !!w.length && hit && n === 1; });
@@ -8658,7 +8792,7 @@ async function sendSupport(place, topic, msg, email){
   const id = now + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(36).padStart(2, '0')).join('');
   await fb('POST', ':commit', {writes: [{update: {name: DOCNAME('support/' + id), fields: {kind: sv(place.kind), club: sv(place.club), group: sv(place.group),
     name: sv(place.name), who: sv(place.who), topic: sv(topic), msg: sv(msg), email: sv(email), by: sv(uid), at: {integerValue: String(now)}, status: sv('new'),
-    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('3 Dec 2026, 13:12'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
+    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('3 Dec 2026, 13:41'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
     currentDocument: {exists: false}}]});
 }
 // this phone's requests and their answers, newest first
