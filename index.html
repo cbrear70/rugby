@@ -1376,7 +1376,7 @@ const cardTap = e => {
   const main = e.currentTarget.querySelector('[data-main]') || e.currentTarget.querySelector('[data-evopen], [data-open]'); if(main) main.click();
 };
 const wireCards = root => root.querySelectorAll && root.querySelectorAll('.tapcard:not([data-wired])').forEach(c => { c.dataset.wired = '1'; c.addEventListener('click', cardTap); });
-new MutationObserver(ms => { for(const m of ms) for(const n of m.addedNodes) if(n.nodeType === 1){ if(n.matches('.tapcard')) wireCards(n.parentNode); else wireCards(n); } })
+new MutationObserver(ms => { for(const m of ms) for(const n of m.addedNodes) if(n.nodeType === 1){ if(n.matches('.tapcard')) wireCards(n.parentNode || n); else wireCards(n); } })
   .observe(document.body, {childList: true, subtree: true});
 function askConfirm(title, msg, okLabel, onOk){
   openSheet(`<h2>${esc(title)}</h2><p class="muted">${esc(msg)}</p><div class="row-btns"><button class="btn danger" id="cfOk">${esc(okLabel)}</button><button class="btn ghost" data-close>Cancel</button></div>`,
@@ -4986,7 +4986,7 @@ function renderMoveDetail(box, m, id){
         <p class="hint">Stops at this spot, then carries on. Everything after moves ${pauseLen} frame${pauseLen===1?'':'s'} later.</p>` : ''}
       ${gap >= 0 ? `<div class="sline">Pause length ${stepper('pg:-1', runs[gap+1].s - runs[gap].e, 'Pause length')} frames <button class="chip" id="tlNoPause">Remove pause</button></div>
         <p class="hint">Changing it moves run ${gap+2}${gap+2 < runs.length ? ' and later runs' : ''} earlier or later.</p>` : ''}
-      ${inRun < 0 && gap < 0 ? `<p class="hint">${runs.length && sel >= runs[runs.length-1].e ? 'To keep going from here, use Add run below.' : 'To start them later or sooner, use Stays still until frame.'}</p>` : ''}
+      ${inRun < 0 && gap < 0 ? `<p class="hint">${runs.length && sel >= runs[runs.length-1].e ? 'To keep going from here, use Add run below.' : 'To start them later or sooner, use Starts moving at frame below.'}</p>` : ''}
     </div>`;
   const cells = pts.map((p,k) => { const nx = pts[Math.min(k+1, F-1)], lv = k < F-1 ? speedLevel(Math.hypot(nx[0]-p[0], nx[1]-p[1])) : 0, mv = lv > 0, has = m.icons.ball && carrierAt(m,k)===id;
     return `<button class="tl sp${lv}${mv?' mv':''}${turns.includes(k)?' key':''}${k===cf?' cur':''}${k===sel?' sel':''}${rselR && k >= rselR.s && k < rselR.e ? ' insel' : ''}" data-tf="${k}" aria-label="Frame ${k+1}, ${SPEEDS[lv][0].toLowerCase()}${has?', has the ball':''}">${has?'<i></i>':''}</button>`; }).join('');
@@ -8159,7 +8159,7 @@ function showHats(){
     ${canHelp() ?'<button class="btn ghost wide" id="hatHelp">Help for coaches and admins</button>' : ''}
     <p class="hint">A code can join you to a team or club, make you a coach or admin, or link your child: it does whatever it was made for.</p>
     <p class="hint">Each role has its own tabs. Coaches, team admins, club admins, players and parents each see only their own tools.</p>
-    <p class="hint" style="text-align:center">Version 3 Dec 2026, 15:14</p>`,
+    <p class="hint" style="text-align:center">Version 3 Dec 2026, 15:20</p>`,
     el => {
       $$('[data-hat]', el).forEach(b => b.addEventListener('click', () => { const [kind, id] = b.dataset.hat.split('|'); setHat(hs.find(x => x.kind === kind && x.id === id)); }));
       $('#hatJoin', el).addEventListener('click', () => { closeSheet(); showGate(true); });
@@ -9071,7 +9071,7 @@ async function sendSupport(place, topic, msg, email){
   const id = now + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(36).padStart(2, '0')).join('');
   await fb('POST', ':commit', {writes: [{update: {name: DOCNAME('support/' + id), fields: {kind: sv(place.kind), club: sv(place.club), group: sv(place.group),
     name: sv(place.name), who: sv(place.who), topic: sv(topic), msg: sv(msg), email: sv(email), by: sv(uid), at: {integerValue: String(now)}, status: sv('new'),
-    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('3 Dec 2026, 15:14'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
+    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('3 Dec 2026, 15:20'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
     currentDocument: {exists: false}}]});
 }
 // this phone's requests and their answers, newest first
