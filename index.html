@@ -422,7 +422,8 @@ body.romove #edPlayers, body.romove #edBanner, body.romove #edPasses, body.romov
 .mdesc{color:var(--muted);font-size:13.5px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .mmeta{font-size:12px;color:var(--muted);letter-spacing:.03em}
 .mact{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
-.mcard.hasmenu{position:relative;padding-right:56px}
+.mcard.plcard.tapcard .mname{font-size:16px;line-height:1.15}
+.mcard.hasmenu{position:relative;padding-right:52px}
 .cmbtn{position:absolute;top:4px;right:4px;width:44px;height:44px;background:none;border:0;color:var(--muted);font:800 22px/1 var(--body)}
 .cmenu{position:absolute;top:46px;right:8px;z-index:20;display:flex;flex-direction:column;min-width:200px;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:4px;box-shadow:0 10px 28px rgba(0,0,0,.35);scroll-margin:90px}
 .cmenu[hidden]{display:none}
@@ -944,7 +945,7 @@ const changesText = v => { const c = versionChanges(v); return !c.players && !c.
   : [c.players && `${c.players} player${c.players === 1 ? '' : 's'}`, c.positions && `${c.positions} position${c.positions === 1 ? '' : 's'}`].filter(Boolean).join(', ') + ' changed'; };
 function setSel(t,n,patch){ if(readOnlySheet(t)) return; t.selection[n] = Object.assign({}, t.selection[n]||{}, patch); save(); }
 function assign(t,n,pid){
-  if(readOnlySheet(t)) return;
+  if(readOnlySheet(t) || (pid && !numberOf(t, pid) && headBars(t, pid))) return; // stood down after a head injury: can't be put on the sheet
   const cur = (t.selection[n] && t.selection[n].playerId) || null;
   if(pid){ for(const k in t.selection){ if(+k!==+n && t.selection[k] && t.selection[k].playerId===pid){ t.selection[k].playerId = cur; } } }
   setSel(t,n,{playerId: pid||null});
@@ -1611,13 +1612,14 @@ const playsFor = (p, want) => want.length && posList(p.pos).some(x => want.inclu
 // those who play the shirt's position first, then the others; for an event, Available before Maybe before No reply.
 // Whoever wears the shirt now stays in the list, whatever their availability, so the sheet doesn't change under you.
 function playerOptions(t, selectedId, forN, ev){
-  const all = squadSorted(), own = t.sub && subById(t.sub) ? t.sub : '';
+  // a player stood down after a head injury isn't offered at all (only shown if they're in this shirt already)
+  const all = squadSorted().filter(p => p.id === selectedId || !headBars(t, p.id)), own = t.sub && subById(t.sub) ? t.sub : '';
   const said = p => ev ? statusOf(ev.id, p.id) || 'none' : 'yes', canPlay = p => said(p) !== 'no';
   const RANK = {yes: 0, maybe: 1, none: 2}, NOTE = {maybe: ' (maybe)', none: ' (no reply)'};
   // match day: a player on another team sheet that day says which (picking them takes them off it)
   const md = matchDay(t), onOther = p => { if(!md || numberOf(t, p.id)) return '';
     const x = sheets().find(x => x !== t && numberOf(x, p.id) && (v => v && v.date === md.date)(selEventOf(x))); return x ? `${x.name} #${numberOf(x, p.id)}` : ''; };
-  const opt = (p, mark = '') => { const k = numberOf(t,p.id), note = !canPlay(p) ? ' (said no)' : ev ? NOTE[said(p)] || '' : '', far = startsIn(p) || onOther(p);
+  const opt = (p, mark = '') => { const k = numberOf(t,p.id), note = headBars(t, p.id) ? ' (head injury)' : !canPlay(p) ? ' (said no)' : ev ? NOTE[said(p)] || '' : '', far = startsIn(p) || onOther(p);
     return `<option value="${p.id}"${p.id===selectedId?' selected':''}>${mark}${esc(p.name)}${note}${k && k!==forN ? ' · #'+k : ''}${far ? ' · ' + esc(far) : ''}</option>`; };
   // a borrowed player wearing a starting shirt in another selection that's still to come (on the same day as this
   // one's fixture, when both have one) goes last; one on another bench, or not picked, is as free as anyone
@@ -1665,7 +1667,7 @@ function playerOptions(t, selectedId, forN, ev){
       + group('Other team players · starting', fitsFirst(theirs.filter(p => sheetOf(p) && startsOn(sheetOf(p), p))))
       + group('Picked, not there yet', waiting);
   }
-  return benchOpt + `<option value="">— Not picked —</option>` + (here ? group('Picked, now said no', [here]) : '')
+  return benchOpt + `<option value="">— Not picked —</option>` + (here ? group(headBars(t, here.id) ? 'Picked, head injury' : 'Picked, now said no', [here]) : '')
     + group('Plays ' + (want.filter(x => posOptions().includes(x)).join(' or ') || want[0]), byStatus(fits)) + others + borrow
     + group('Borrow · starting in another selection', (ps => byStatus(ps.filter(p => playsFor(p, want))).concat(byStatus(ps.filter(p => !playsFor(p, want)))))(all.filter(p => canPlay(p) && startsIn(p))));
 }
@@ -1682,6 +1684,8 @@ function editSlot(n){
       const nameIn = $('#esName', el), pick = $('#esPick', el);
       pick.addEventListener('change', () => { const q = playerById(t, pick.value); nameIn.value = q ? q.name : ''; });
       $('#esSave', el).addEventListener('click', () => {
+        const q = playerById(t, pick.value) || S.players.find(x => x.name.toLowerCase() === nameIn.value.trim().toLowerCase());
+        if(q && !numberOf(t, q.id) && headBars(t, q.id)) return toast(`${q.name}: ${headText(q.id)}`);
         pickSlot(t, n, {pid: pick.value, name: nameIn.value, color});
         closeSheet(); renderAll(); toast('Saved #'+n);
       });
@@ -1800,7 +1804,7 @@ function renderSquad(){
     ${dayNote}
     ${phoneOnly ? `<div class="row-btns" style="margin-bottom:8px"><button class="btn ghost" id="sqShare">Share ${phoneOnly} phone-only player${phoneOnly>1?'s':''} with the other coaches</button></div>` : ''}
     ${list.length ? (bySquad ? squadSections(list) : [['', list]]).map(([sid, ps]) => `${bySquad ? `<div class="section-h subhead">${sid ? `<span class="sdot" style="--sc:${subById(sid).color}"></span>` : ''}<span>${sid ? esc(subName(sid)) : 'Not in a sub-squad'} · ${ps.length}</span></div>` : ''}<div class="list">${ps.map(p => { const pk = picksOf(p.id), where = daySheets.length > 1 ? pk.map(q => `${q.x.name} #${q.n}`) : day || !many ? [] : pickedIn(p.id).filter(w => !w.startsWith(t.name+' #'));
-      return `<button class="prow" data-pid="${p.id}"><span class="who"><b>${esc(p.name)}${!bySquad && subOfPlayer(p) ? ' ' + subTag(p.sub) : ''}</b><small>${esc(p.pos||'No position set')}${syncing() && p.localOnly ? ' · this phone only' : ''}${where.length ? (daySheets.length > 1 ? ' · ' : ' · also ') + esc(where.join(', ')) : ''}</small></span>${pk.length ? pk.map(q => `<span class="sheetlink" data-sheet="${q.x.id}" title="Open ${esc(q.x.name)} · No. ${q.n}">${miniShirt(q.n, colorOf(q.x, q.n), 34)}</span>`).join('') : replyMark(p)}</button>`; }).join('')}</div>`).join('')
+      return `<button class="prow" data-pid="${p.id}"><span class="who"><b>${esc(p.name)}${!bySquad && subOfPlayer(p) ? ' ' + subTag(p.sub) : ''}</b><small>${esc(p.pos||'No position set')}${syncing() && p.localOnly ? ' · this phone only' : ''}${headNow(p.id) ? ` · <span class="st-no">${headText(p.id)}</span>` : ''}${where.length ? (daySheets.length > 1 ? ' · ' : ' · also ') + esc(where.join(', ')) : ''}</small></span>${pk.length ? pk.map(q => `<span class="sheetlink" data-sheet="${q.x.id}" title="Open ${esc(q.x.name)} · No. ${q.n}">${miniShirt(q.n, colorOf(q.x, q.n), 34)}</span>`).join('') : replyMark(p)}</button>`; }).join('')}</div>`).join('')
       : `<div class="empty">No players yet. Add your squad above, then pick the team on the Selection tab.</div>`}
     <p class="hint" style="margin-top:12px">Tap a player to edit their details. Whether they can play is set per fixture, from their parents’ replies (or yours).</p>
     ${!syncing() || isGroupAdmin() ? `<div class="field" style="margin-top:12px"><div class="field-label">Positions to pick from</div><div class="cats" id="sqPosSet">${[['junior', 'Junior'], ['senior', 'Adult']].map(([v, l]) => `<button type="button" class="chip${posSet() === v ? ' on' : ''}" data-ps="${v}" aria-pressed="${posSet() === v}">${l}</button>`).join('')}</div>
@@ -1829,10 +1833,13 @@ function squadSections(list){
 function editPlayer(pid){
   const t = team(), p = playerById(t,pid); if(!p) return;
   const k = numberOf(t,pid), where = pickedIn(pid);
+  const hi = headOf(pid), canHead = isGroupAdmin() && !p.localOnly;
   openSheet(`<div class="eyebrow">${k?'Wearing #'+k+' · '+posName(k):'Squad player'}</div><h2>${esc(p.name)}</h2>
     <div class="field"><label class="field-label" for="epName">Name</label><input id="epName" type="text" value="${esc(p.name)}"></div>
     <div class="field"><div class="field-label">Positions</div><div id="epPos"></div></div>
-    <div class="field"><label class="field-label" for="epNotes">Notes</label><textarea id="epNotes" placeholder="Injuries, kicking duties, anything useful">${esc(p.notes||'')}</textarea></div>
+    <div class="field"><label class="field-label" for="epNotes">Notes</label><textarea id="epNotes" placeholder="Kicking duties, anything useful">${esc(p.notes||'')}</textarea></div>
+    ${canHead ? `<div class="field"><label class="field-label" for="epHead">Head injury date</label><div class="rcode"><input id="epHead" type="date" max="${ymd(new Date())}" value="${hi ? esc(hi.date) : ''}"><button type="button" class="chip" id="epHeadX">Clear</button></div><p class="hint" id="epHeadNote"></p></div>`
+      : hi ? `<div class="field"><div class="field-label">Head injury</div><p class="${headNow(pid) ? 'st-no' : 'muted'}">${dayName(hi.date)} · ${headNow(pid) ? 'out of matches and training until ' + dayName(hi.back) : `${HEAD_DAYS} days up on ${dayName(hi.back)}`}</p><p class="hint">Only the team admin can change this.</p></div>` : ''}
     ${subsOf().length ? `<div class="field"><div class="field-label">Sub-squad</div><div class="cats" id="epSub">${[{id: '', name: 'None'}].concat(subsOf()).map(sb => `<button type="button" class="chip${subOfPlayer(p) === sb.id ? ' on' : ''}" data-sub="${sb.id}">${esc(sb.name)}</button>`).join('')}</div></div>` : ''}
     ${where.length ? `<p class="hint">Picked for ${esc(where.join(', '))}</p>` : ''}
     <div class="row-btns"><button class="btn" id="epSave">Save</button><button class="btn ghost" data-close>Cancel</button></div>
@@ -1840,11 +1847,24 @@ function editPlayer(pid){
     el => {
       let sub = subOfPlayer(p); const pos = posPicker($('#epPos', el), p.pos);
       $$('[data-sub]', el).forEach(b => b.addEventListener('click', () => { sub = b.dataset.sub; $$('[data-sub]', el).forEach(x => x.classList.toggle('on', x === b)); }));
-      $('#epSave', el).addEventListener('click', () => {
+      const hd = $('#epHead', el), hNote = () => { const v = hd.value;
+        $('#epHeadNote', el).textContent = v ? `Not available for matches or training until ${dayName(addDays(v, HEAD_DAYS))}: ${HEAD_DAYS} days, the RFU’s minimum. Coaches and the player’s own parents see this.` : 'Entering a date keeps them out of matches and training for ' + HEAD_DAYS + ' days.'; };
+      if(hd){ hNote(); hd.addEventListener('input', hNote); hd.addEventListener('change', hNote); $('#epHeadX', el).addEventListener('click', () => { hd.value = ''; hNote(); }); }
+      $('#epSave', el).addEventListener('click', async () => {
+        // the head injury date is saved straight away (it needs a connection), the rest with the next sync
+        if(hd && hd.validity && hd.validity.badInput) return toast('Check the head injury date');
+        if(hd && hd.value !== (hi ? hi.date : '')){
+          if(hd.value > ymd(new Date())) return toast('The head injury date can’t be in the future');
+          const sv = $('#epSave', el); sv.disabled = true;
+          try { const off = await setHead(pid, hd.value);
+            toast(hd.value ? (headNow(pid) ? `${p.name} is out until ${dayName(headOf(pid).back)}` : 'Head injury date saved') + (off.length ? `. Taken off ${off.join(', ')}` : '') : 'Head injury date cleared');
+          } catch(e){ sv.disabled = false; return toast(niceErr(e)); }
+        }
         updatePlayer(pid, {name: $('#epName', el).value, pos: pos(), notes: $('#epNotes', el).value, sub});
         closeSheet(); renderAll();
       });
       $('#epDel', el).addEventListener('click', () => askConfirm('Remove '+p.name+'?', where.length ? `They will also be taken off the team sheet: ${where.join(', ')}.` : 'They will be removed from the squad list.', 'Remove player', () => {
+        if(hi && isGroupAdmin()) clearHead(pid).catch(() => {});
         removePlayer(pid); renderAll(); toast('Player removed');
       }));
     });
@@ -1866,7 +1886,7 @@ function renderSelect(){
   const picked = n => !!playerAt(t,n);
   const N = teamSize(t), B = benchSize(t), onPitch = pitchNums(t), subs = benchNums(t);
   const starters = onPitch.filter(picked).length, bench = subs.filter(picked).length;
-  const avTag = p => { const s = avOf(p); return s ? `<span class="avtag st-${s}">${AV.find(a => a[0] === s)[1]}</span>` : ev ? '<span class="avtag">No reply</span>' : ''; };
+  const avTag = p => { const s = avOf(p); return headBars(t, p.id) ? '<span class="avtag st-no">Head injury</span>' : s ? `<span class="avtag st-${s}">${AV.find(a => a[0] === s)[1]}</span>` : ev ? '<span class="avtag">No reply</span>' : ''; };
   const own = t.sub && subById(t.sub) ? t.sub : '', isBorrowed = p => own && subOfPlayer(p) !== own, borrowed = p => isBorrowed(p) ? `<span class="avtag btag">Borrowed${subOfPlayer(p) ? ' from ' + esc(subName(p.sub)) : ''}</span>` : '';
   // on a coach's version, a shirt that differs from the draft is marked: a player not in the draft, or one moved from another shirt
   const chg = n => { if(!isVersion(t) || !draftOf(t)) return null; const p = playerAt(t,n), d = draftOf(t), was = p ? numberOf(d, p.id) : null, had = playerAt(d, n);
@@ -1942,6 +1962,7 @@ function renderSelect(){
   // Publish: players and parents see the team sheet (and who is picked) from the next sync, which runs straight away
   const pb = $('#pubSel', el); if(pb) pb.addEventListener('click', () => t.forPlayers
     ? askConfirm('Unpublish the team sheet?', 'Players and parents stop seeing it, and their fixture cards stop saying who is selected.', 'Unpublish', () => { delete t.forPlayers; save(); renderSelect(); runSync(null, true); toast('Team sheet unpublished'); })
+    : allShirts(t).some(n => { const p = playerAt(t, n); return p && headBars(t, p.id); }) ? toast(`Take off first (head injury): ${allShirts(t).map(n => playerAt(t, n)).filter(p => p && headBars(t, p.id)).map(p => p.name).join(', ')}`)
     : askConfirm('Publish the team sheet?', `Players and parents see who is picked${linked ? ' for ' + evTitle(linked) : ''}, and picked players get an update. Changes you make afterwards are sent on their own, shortly after you make them.`, 'Publish', () => { t.forPlayers = true; save(); renderSelect(); runSync(null, true); toast('Team sheet published'); }));
   // coach versions: open mine (made from the draft the first time), another coach's, the draft, or delete mine
   const mv = $('#myVer', el); if(mv) mv.addEventListener('click', () => { const fresh = !versionsOf(draft).some(isMyVersion), v = myVersion(draft);
@@ -3849,7 +3870,15 @@ function saveAsSession(name, blocks, length, notes){
   toast(curated() ? `${name} saved in your drafts (Drills → Sessions)` : `${name} saved in the team’s sessions`);
   return x;
 }
+// open a plan from its card. One with something missing (a block without its list of items, say) is mended first; if it
+// still can't open the usual way, it opens to read on its own and says what went wrong, rather than doing nothing
+const mendPlan = p => { if(p){ if(!Array.isArray(p.blocks)) p.blocks = []; for(const b of p.blocks) if(!Array.isArray(b.items)) b.items = []; } return p; };
+function openPlanCard(x, eyebrow, extra, open){
+  try { mendPlan(x); open(); }
+  catch(err){ console.error(err); showSesSummary(x, eyebrow, extra); toast('This plan couldn’t open fully: ' + (err && err.message || err)); }
+}
 function renderSessions(){
+  if(!curated()) mendPlanIds();
   const el = $('#movesList'), cur8 = curated(), ed = libEditor(), all = sessions().filter(r => !r.peek);
   const drafts = all.filter(r => r.draft), team = all.filter(r => !r.draft);
   const props = ed ? (S.sync.proposals || []).filter(p => isSes(JSON.parse(p.json))) : [];
@@ -3877,7 +3906,7 @@ function renderSessions(){
       <div class="mmeta">Proposed by ${esc(p.who || 'a coach')} · ${ago(p.at)} · ${esc(sesInfo(r))}</div>${commentsHtml(p.comments.slice(-2))}
       <div class="mact"><button class="chip" data-ppeek="${p.id}">Look</button><button class="chip on" data-pacc="${p.id}">Add to team sessions</button><button class="chip" data-pback="${p.id}">Send back</button></div></div></div>`; };
   el.innerHTML = `${kindTabs('plans')}
-    ${pprops.length ? `<div class="section-h"><span>Plans proposed for a session · ${pprops.length}</span><span>Waiting for you</span></div>${pprops.map(pldCard).join('')}` : ''}
+    ${pprops.length ? `<div class="section-h"><span>Proposed plans · ${pprops.length}</span><span>Waiting for you</span></div>${pprops.map(pldCard).join('')}` : ''}
     ${props.length ? `<div class="section-h"><span>Proposed to the team · ${props.length}</span><span>Waiting for you</span></div>${props.map(propCard).join('')}` : ''}
     <p class="hint">Plans that went live on a training session are kept here. Start a session’s plan from one with Start from…, or add its blocks with + Blocks from….</p>
     ${cur8 || drafts.length ? `<div class="section-h"><span>${cur8 ? 'My drafts' : 'Drafts'} · ${drafts.length}</span><span>Only you see these</span></div>
@@ -3890,17 +3919,20 @@ function renderSessions(){
   const on = (sel, fn) => $$(sel, el).forEach(b => b.addEventListener('click', () => fn(b)));
   wireLibTabs(el);
   // a team plan opens as its session's plan does, when that session is on the calendar; otherwise on its own
-  on('[data-ssopen]', b => { const r = find(b.dataset.ssopen), ev = r.from && r.from.eventId;
-    if(r.draft) showSessionEdit(r.id); else if(ev && evFor(ev) && planFor(ev)) showPlan(ev); else showSesSummary(r, 'Team plan'); });
+  on('[data-ssopen]', b => { const r = all.find(x => String(x.id) === b.dataset.ssopen), ev = r.from && r.from.eventId;
+    openPlanCard(r, r.draft ? 'My draft' : 'Team plan', [], () => {
+      if(r.draft) return showSessionEdit(r.id);
+      if(!(ev && evFor(ev) && planFor(ev))) return showSesSummary(r, 'Team plan');
+      mendPlan(planFor(ev)); mendPlan(myPlanDraft(ev)); showPlan(ev); }); });
   const pOf = id => pprops.find(q => q.id === id);
   on('[data-plook]', b => { const q = pOf(b.dataset.plook), d = JSON.parse(q.json), by = `${q.who || 'A coach'}’s version`;
     // its session may have gone from the calendar: the plan still opens, on its own
-    if(evRef(d)) showPlanRead(d.eventId, d, by, q.extra || []); else showSesSummary(d, by, q.extra || []); });
+    openPlanCard(d, by, q.extra || [], () => evRef(d) ? showPlanRead(d.eventId, d, by, q.extra || []) : showSesSummary(d, by, q.extra || [])); });
   on('[data-plive]', b => { const q = pOf(b.dataset.plive), d = JSON.parse(q.json), live = planFor(d.eventId), go = async () => { b.disabled = true;
       try { await approveWithParts(q); toast(`${q.who || 'The coach'}’s version is the live plan now`); renderMoves(); runSync(null, true); } catch(err){ b.disabled = false; toast(niceErr(err)); } };
     if(live && planItems(live)) askConfirm('Replace the live plan?', `${q.who || 'The coach'}’s version takes its place for everyone.`, 'Replace', go); else go(); });
   on('[data-ssren]', b => { const r = find(b.dataset.ssren); nameSheet('Rename', r.name, v => { r.name = v; save(); renderMoves(); }); });
-  on('[data-ssdup]', b => { const r = Object.assign(clone(find(b.dataset.ssdup)), {id: uid(), draft: true}); delete r.prop; r.blocks = copyBlocks(r.blocks); if(!cur8) r.name += ' (copy)'; sessions().unshift(r); save(); renderMoves(); toast('Your own copy is in your drafts'); });
+  on('[data-ssdup]', b => { const r = Object.assign(clone(all.find(x => String(x.id) === b.dataset.ssdup)), {id: uid(), draft: true}); delete r.prop; r.blocks = copyBlocks(r.blocks); if(!cur8) r.name += ' (copy)'; sessions().unshift(r); save(); renderMoves(); toast('Your own copy is in your drafts'); });
   on('[data-ssadd]', b => { const r = find(b.dataset.ssadd); delete r.draft; delete r.prop; save(); renderMoves(); toast(`${r.name} added to the team sessions`); });
   on('[data-ssdel]', b => { const r = find(b.dataset.ssdel);
     askConfirm(`Delete ${r.name}?`, r.draft ? 'It’s only your draft: it goes from your phones.' : 'It goes from the team’s sessions for everyone. Plans made from it keep their blocks.', 'Delete', () => {
@@ -5718,7 +5750,14 @@ async function fillItems(code, remote, ids){
 // Items: 't_<teamId>' is a team without moves; 'mv_<moveId>' is a move in the group's shared library; 'pl_<eventId>'
 // is a training session's plan.
 // 'm_<teamId>_<moveId>' is the old per-team move format: never pulled, and retired (marked deleted) by whoever synced it.
+// a bug (to 3 Dec 2026) saved a team plan again without its id: give it one, the same on every phone (from its session),
+// and the next sync from a training coach's phone replaces the team's ss_undefined with it
+function mendPlanIds(){
+  for(const x of sessions().filter(y => !y.id)){ const id = x.from && x.from.eventId ? 'lp' + x.from.eventId : uid();
+    S.sessions = sessions().filter(y => y.id !== id); x.id = id; } // one mended before is older than this
+}
 function localItems(){
+  if(!curated()) mendPlanIds();
   const out = {};
   for(const t of S.teams){ if(t.localOnly) continue;
     const core = Object.assign({}, t); delete core.moves; delete core.localOnly;
@@ -5808,7 +5847,7 @@ function applyPulled(plan, remote, copyMoves, newBase){
       if(!R){ if(i>=0){ S.players.splice(i,1); got++; } continue; }
       if(i>=0) S.players[i] = JSON.parse(R.json); else S.players.push(JSON.parse(R.json));
     } else if(id.startsWith('rs_') || id.startsWith('ss_') || id.startsWith('dr_')){
-      const pre = id.slice(0, 3), arr = pre === 'rs_' ? pages() : pre === 'ss_' ? sessions() : drls(), rid = id.slice(3), i = arr.findIndex(x => x.id === rid);
+      const pre = id.slice(0, 3), arr = pre === 'rs_' ? pages() : pre === 'ss_' ? sessions() : drls(), rid = id.slice(3), i = arr.findIndex(x => String(x.id) === rid);
       if(!R){ if(i>=0){ arr.splice(i,1); got++; } continue; }
       const r = JSON.parse(R.json); if(!(pre === 'rs_' ? isRes(r) : pre === 'ss_' ? isSes(r) : isDrl(r))){ newBase[id] = hashStr(R.json); continue; }
       if(i>=0) arr[i] = r; else arr.unshift(r);
@@ -6313,12 +6352,23 @@ function resetForRole(was){
 function swapWorkspace(code){ const w = S.parked[code]; if(syncing()) parkGroup();
   if(!('pages' in w) && w.sync && w.sync.base) for(const id in w.sync.base) if(/^(rs|ss|dr)_/.test(id)) delete w.sync.base[id];
   for(const k of WORKSPACE) S[k] = k in w ? w[k] : (k === 'pages' || k === 'sessions' || k === 'drls' || k === 'planDrafts' ? [] : w[k]); delete S.parked[code]; save(); }
+// the team's squad, selections, library and plans go; what was only ever this person's stays (selections and players
+// kept on the phone, and drafts), without the team's players in it
+function dropTeamData(){
+  const keep = {teams: S.teams.filter(t => t.localOnly && !t.placeholder), players: S.players.filter(p => p.localOnly)};
+  for(const k of ['moves', 'pages', 'drls', 'sessions']) keep[k] = (S[k] || []).filter(x => x.draft && !x.peek);
+  clearWorkspace();
+  const ids = new Set(keep.players.map(p => p.id));
+  for(const t of keep.teams) for(const n in t.selection || {}){ const sl = t.selection[n]; if(sl && sl.playerId && !ids.has(sl.playerId)) delete t.selection[n]; }
+  for(const k of ['moves', 'pages', 'drls', 'sessions']) keep[k].forEach(x => { delete x.prop; });
+  Object.assign(S, keep, {teams: keep.teams.length ? keep.teams : S.teams}); S.currentTeamId = S.teams[0].id;
+}
 // Leave the open team: its data goes from this phone. Returns the parked team to open next, or null when there's none
-// (the phone keeps only your name, ready to join again).
+// (the phone keeps your name and your own drafts, ready to join again).
 function leaveWorkspace(){
   const z = S.sync, others = Object.keys(S.parked || {});
   if(others.length){ S.sync = null; return others[0]; }
-  S.sync = {who: z.who}; save(); return null;
+  dropTeamData(); S.sync = {who: z.who}; save(); return null;
 }
 // back into the open team with a code: take the role it gave, keep everything. Returns the role it had.
 function rejoinGroup(role, memberOf){ const z = S.sync, was = z.role || 'coach'; z.role = role; z.memberOf = memberOf; z.joinedAt = Date.now(); delete z.removed; delete z.personOf; save(); return was; }
@@ -6643,25 +6693,39 @@ function joinText(code, role){
 }
 // Leaving a team. A parent (or a coach with children of their own in it) is first unlinked from their children there,
 // which switches off a child's own phone if they were its last parent; their unused invites and requests go, and a
-// parent's membership too. Without a connection the phone doesn't leave, so it's never gone here but still linked there.
+// parent's, coach's or team admin's membership too (only this device's: others they've paired leave on their own). Without
+// a connection the phone doesn't leave, so it's never gone here but still linked there. The only team admin can't leave
+// while others are in the team: nobody could run it.
+const coachRole = z => !viewerRole(z.role) && z.role !== 'guest';
+async function onlyAdminLeft(z, uid){
+  if(z.role !== 'admin') return false;
+  let ds; try { ds = await listDocs(`/groups/${z.group}/members`); } catch(e){ if(e.status === 403 || e.status === 404) return false; throw e; } // not the admin any more
+  const rest = ds.filter(d => d.name.split('/').pop() !== uid);
+  return rest.length > 0 && !rest.some(d => d.fields && d.fields.role && d.fields.role.stringValue === 'admin');
+}
 const leavesLinks = z => z.role !== 'player' && ((z.kids || []).length > 0 || z.role === 'parent');
 async function leaveOnServer(z){
   if(z.role === 'guest'){ const uid = tokenUid(await fbToken()); await fb('DELETE', `/groups/${z.group}/trainers/${uid}`).catch(() => {}); return 0; }
-  if(!leavesLinks(z)) return 0;
+  if(!leavesLinks(z) && !coachRole(z)) return 0;
   const uid = tokenUid(await fbToken()); let off = 0;
+  if(await onlyAdminLeft(z, uid)) throw new Error('you’re the only team admin. Make someone else a team admin first (Admin → People).');
   for(const pid of z.kids || []) off += await switchOffIfLast(z, pid);
   for(const pid of Object.keys(z.childInvites || {})) await cancelChildInvite(z, pid).catch(() => {});
-  for(const a of await approvalsWhere(z, 'uid', uid).catch(() => [])) await fb('DELETE', `/groups/${z.group}/approvals/${a.id}`).catch(() => {});
+  if(leavesLinks(z)) for(const a of await approvalsWhere(z, 'uid', uid).catch(() => [])) await fb('DELETE', `/groups/${z.group}/approvals/${a.id}`).catch(() => {});
   const writes = (z.kids || []).map(pid => ({delete: DOCNAME(`groups/${z.group}/links/${pid}/who/${uid}`)}));
-  writes.push(z.role === 'parent' ? {delete: DOCNAME(`groups/${z.group}/members/${uid}`)}
-    : {update:{name: DOCNAME(`groups/${z.group}/members/${uid}`), fields:{kids:{arrayValue:{values: []}}}}, updateMask:{fieldPaths:['kids']}, currentDocument:{exists:true}});
+  writes.push({delete: DOCNAME(`groups/${z.group}/members/${uid}`)});
   // refused or not found: no longer in the team anyway
   try { await fb('POST', ':commit', {writes}); } catch(e){ if(e.status !== 403 && e.status !== 404 && !/NOT_FOUND|no entity/i.test(e.message)) throw e; }
   return off;
 }
-const leaveText = z => leavesLinks(z) ? `You leave ${z.groupName} and are unlinked from your children in it. If you were a child’s last parent or carer, their own phone is switched off. You need a code to come back.` : '';
+const leaveText = z => leavesLinks(z) ? `You leave ${z.groupName} and are unlinked from your children in it. If you were a child’s last parent or carer, their own phone is switched off. ${coachRole(z) ? coachLeaves() : 'You need a code to come back.'}`
+  : coachRole(z) ? `You stop being a coach in ${z.groupName}. ` + coachLeaves() : '';
+const coachLeaves = () => `Its squad, selections, drills and plans are removed from this device; the team keeps everything you’ve synced. Any other device you’ve paired stays in the team until you leave on it too. To come back you need a new invite from the team admin.`;
 async function leaveGroup(){
   const z = S.sync;
+  // a sync still running would put the squad back on the phone
+  for(let i = 0; SYNCING && i < 50; i++) await new Promise(ok => setTimeout(ok, 200));
+  if(SYNCING) return toast('Still syncing: try again in a moment');
   if(z && z.group && !z.removed){
     try { const n = await leaveOnServer(z); if(n) setTimeout(() => toast(`${n > 1 ? n + ' children’s phones were' : 'Your child’s phone was'} switched off: no parent is linked any more.`), 1500); }
     catch(e){ toast('Couldn’t leave: ' + niceErr(e)); return; }
@@ -6696,7 +6760,46 @@ const fixTeams = () => [S.sync, ...Object.values(S.parked || {}).map(w => w.sync
 const fixStale = z => Date.now() - Math.max(z.fixAt || 0, z.fixTried || 0) > 60e3;
 const fixTeam = code => fixTeams().find(z => z.group === code);
 const avKey = (evId, pid) => evId + '_' + pid;
-const statusOf = (evId, pid, z = S.sync) => { const a = fixData(z).avail[avKey(evId, pid)]; return a ? a.status : ''; };
+// (a player stood down after a head injury counts as not available, whatever was replied)
+const statusOf = (evId, pid, z = S.sync) => { const a = fixData(z).avail[avKey(evId, pid)]; return headOut(evId, pid, z) ? 'no' : a ? a.status : ''; };
+/* Head injuries: groups/<id>/headinj/<player id> = {player, date, fromAt, clearAt, by, who, at}, the latest one for each
+   player. Only the team admin sets or clears it; coaches see it, and so do the player's own parents and phone (nobody
+   else). The player is out of matches and training (not other events) that start after fromAt and before clearAt: 21
+   days from the injury, the RFU's minimum for all community rugby, juniors and adults. The security rules refuse a yes
+   or maybe, or a mark as there, for those. fromAt is the end of the injury's day, or when it was entered if that's the
+   same day, so the match it happened in stays as it was. Replies underneath are kept, and count again afterwards. */
+const HEAD_DAYS = 21;
+const headOf = (pid, z = S.sync) => (z && z.head && z.head[pid]) || null;
+const headNow = (pid, z = S.sync) => { const h = headOf(pid, z); return !!h && Date.now() < h.clearAt; };
+const headOut = (ev, pid, z = S.sync) => { const h = headOf(pid, z); if(!h) return false;
+  const e = typeof ev === 'string' ? (z.events || []).find(x => x.id === ev) : ev; if(!e || e.type === 'event') return false;
+  const at = evTimes(e).startAt; return at > h.fromAt && at < h.clearAt; };
+const headText = (pid, z = S.sync) => { const h = headOf(pid, z); return h ? `Head injury, out until ${dayName(h.back)}` : ''; };
+// can't be picked on team sheet t: out for its fixture, or out today if it isn't for one
+const headBars = (t, pid) => { if(!syncing() || !headOf(pid)) return false; const e = selEventOf(draftOf(t) || t); return e ? headOut(e, pid) : headNow(pid); };
+const headFrom = f => { const n = k => +(f[k] && f[k].integerValue || 0), date = f.date ? f.date.stringValue : ''; return {date, back: ymd(new Date(n('clearAt'))), fromAt: n('fromAt'), clearAt: n('clearAt')}; };
+async function loadHead(z, seen){
+  const out = {};
+  if(!viewerRole(z.role)) for(const d of await seen('headinj')) out[d.name.split('/').pop()] = headFrom(d.fields || {});
+  else for(const pid of z.kids || []){ const d = await fb('GET', `/groups/${z.group}/headinj/${pid}`); if(d) out[pid] = headFrom(d.fields || {}); }
+  z.head = out;
+}
+// the team admin: set a player's head injury date ('' clears it). Returns the names of the team sheets they came off.
+async function setHead(pid, date){
+  if(!date){ await clearHead(pid); return []; }
+  const z = S.sync, by = tokenUid(await fbToken()), now = Date.now(), clearAt = new Date(addDays(date, HEAD_DAYS) + 'T00:00').getTime(), fromAt = Math.min(now, endOfDay(date));
+  await fb('POST', ':commit', {writes:[{update:{name: DOCNAME(`groups/${z.group}/headinj/${pid}`), fields:{player:{stringValue: pid}, date:{stringValue: date}, fromAt:{integerValue: String(fromAt)}, clearAt:{integerValue: String(clearAt)},
+    by:{stringValue: by}, who:{stringValue: z.who || ''}, at:{integerValue: String(now)}}}}]});
+  z.head = Object.assign({}, z.head, {[pid]: {date, back: ymd(new Date(clearAt)), fromAt, clearAt}});
+  const off = [];
+  for(const x of S.teams){ const e = selEventOf(draftOf(x) || x), n = numberOf(x, pid);
+    if(n && e && !evPast(e) && headOut(e, pid) && !readOnlySheet(x)){ setSel(x, n, {playerId: null}); off.push(x.name); } }
+  save(); return off;
+}
+async function clearHead(pid){
+  const z = S.sync; await fb('DELETE', `/groups/${z.group}/headinj/${pid}`);
+  seenGone(z, 'headinj', [pid]); z.head = Object.assign({}, z.head); delete z.head[pid]; save();
+}
 // squad names for availability: the coaches of the open group have its squad; otherwise the roster coaches publish
 const squadNames = (z = S.sync) => z === S.sync && !isViewer() ? S.players.filter(p => !p.localOnly || !syncing()).map(p => ({id: p.id, name: p.name, sub: subOfPlayer(p)})).sort(bySurname) : [...(z.roster || [])].sort(bySurname);
 const nameOfPlayer = (pid, z = S.sync) => (squadNames(z).find(p => p.id === pid) || {}).name || 'Unknown player';
@@ -6715,7 +6818,7 @@ function waitText(z){
     : `You see nothing from ${z.groupName} until you are linked to your child. On the Children tab, give your child’s name and date of birth; the team admin then links you.`;
 }
 // a phone that can't see the team (any more) keeps none of what it loaded before
-function forgetTeamData(z){ z.events = []; z.avail = {}; z.attend = {}; z.roster = []; z.sheets = []; z.subs = []; delete z.lists; }
+function forgetTeamData(z){ z.events = []; z.avail = {}; z.attend = {}; z.head = {}; z.roster = []; z.sheets = []; z.subs = []; delete z.lists; }
 async function loadFixtures(z = S.sync){
   fixData(z); const g = z.group; z.fixTried = Date.now();
   if(z.role === 'guest') return; // a training guest doesn't see the team's calendar
@@ -6730,6 +6833,7 @@ async function loadFixtures(z = S.sync){
   }
   const [ev, av, ro, sq, sh] = got;
   try { z.attend = {}; for(const d of await seen('attend')){ const f = d.fields || {}; z.attend[d.name.split('/').pop()] = {here: !!(f.here && f.here.booleanValue), who: f.who ? f.who.stringValue : '', at: +(f.at && f.at.integerValue || 0)}; } } catch(e){}
+  try { await loadHead(z, seen); } catch(e){} // offline, or not allowed: what's known stays
   if(!viewerRole(z.role)) try { const sc = await fb('GET', `/groups/${g}/settings/scoring`); z.scoring = sc && sc.fields && sc.fields.mode ? sc.fields.mode.stringValue : 'tries'; } catch(e){}
   if(!viewerRole(z.role)) try { const tr = await fb('GET', `/groups/${g}/settings/training`); z.training = tr && tr.fields && tr.fields.json ? JSON.parse(tr.fields.json.stringValue) : null; } catch(e){}
   if(!viewerRole(z.role)) try { await loadLibEditors(z); } catch(e){}
@@ -6852,7 +6956,7 @@ async function eventLog(){
 }
 const eventWrite = e => { const t = evTimes(e);
   return {update:{name: DOCNAME(`groups/${S.sync.group}/events/${e.id}`), fields:Object.assign({json:{stringValue: JSON.stringify(e)}, by:{stringValue: S.sync.who || ''}, at:{integerValue: String(Date.now())},
-    startAt:{integerValue: String(t.startAt)}, endAt:{integerValue: String(t.endAt)}}, t.closeAt ? {closeAt:{integerValue: String(t.closeAt)}} : {})}}; };
+    type:{stringValue: e.type || ''}, startAt:{integerValue: String(t.startAt)}, endAt:{integerValue: String(t.endAt)}}, t.closeAt ? {closeAt:{integerValue: String(t.closeAt)}} : {})}}; };
 async function saveEvents(list){
   list = list.map(tidyEvent);
   const z = fixData(), by = tokenUid(await fbToken()), old = id => z.events.find(x => x.id === id);
@@ -6870,6 +6974,7 @@ async function deleteEvent(e){
   z.events = z.events.filter(x => x.id !== e.id); for(const k in z.avail) if(k.startsWith(e.id + '_')) delete z.avail[k]; save();
 }
 async function setAvail(evId, pid, status, z = S.sync){
+  if(status !== 'no' && headOut(evId, pid, z)) throw new Error(`${nameOfPlayer(pid, z)}: ${headText(pid, z)}`);
   fixData(z); const uid = tokenUid(await fbToken()), k = avKey(evId, pid), now = Date.now();
   await fb('POST', ':commit', {writes:[{update:{name: DOCNAME(`groups/${z.group}/avail/${k}`), fields:{event:{stringValue: evId}, player:{stringValue: pid}, status:{stringValue: status}, by:{stringValue: uid}, who:{stringValue: z.who || ''}, at:{integerValue: String(now)}}}}]});
   z.avail[k] = {status, who: z.who || '', by: uid, at: now}; save(); phoneReminders();
@@ -6932,6 +7037,7 @@ function kidRow(e, z, pid){
   const toggle = here !== false && canMarkHere(e) && hatKind() === 'parent';
   const mark = toggle ? `<button class="chip${here ? ' on' : ''}" data-here="${z.group}|${e.id}|${pid}|${here ? 0 : 1}" aria-pressed="${!!here}">${here ? '✓ There' : 'Mark as there'}</button>` : '';
   if(toggle) there = '';
+  if(headOut(e, pid, z)) return `<div class="avrow"><span>${esc(nameOfPlayer(pid, z))}${pick}</span><span class="st-no">${headText(pid, z)}</span></div>`;
   if(hatKind() === 'player' || !repliesOpen(e)) return `<div class="avrow"><span>${esc(nameOfPlayer(pid, z))}${pick}</span><span class="${st ? 'st-' + st : 'muted'}">${st ? AV.find(a => a[0] === st)[1] : 'No reply'}</span>${hatKind() !== 'player' && !evPast(e) ? '<span class="closed">replies closed</span>' : ''}${there}${mark}</div>`;
   return `<div class="avrow"><span>${esc(nameOfPlayer(pid, z))}${pick}</span>${AV.map(([k, l, s]) => `<button class="avb ${k}${st === k ? ' on' : ''}" data-av="${z.group}|${e.id}|${pid}|${k}" aria-label="${esc(nameOfPlayer(pid, z))}: ${l}">${s} ${k === 'no' ? 'No' : k === 'yes' ? 'Yes' : 'Maybe'}</button>`).join('')}${there}${mark}</div>`;
 }
@@ -7026,12 +7132,12 @@ function showEvent(ref){
   const listed = coach ? squadNames(z).filter(p => inSub(p, e.sub)).concat(borrowedIn) : [];
   const away = listed.filter(p => elsewhere(p.id)), here = listed.filter(p => !elsewhere(p.id));
   const tag = p => inSub(p, e.sub) ? '' : `<small class="btag">Borrowed${p.sub && subById(p.sub, z) ? ' from ' + esc(subName(p.sub, z)) : ''}</small>`;
-  const line = (p, k, from) => `<div class="mem${inSub(p, e.sub) ? '' : ' borrowed'}">${shirt(p.id)}<div><b>${esc(p.name)}</b>${k && !from ? who(p.id) : ''}${pickedAs(p.id)}${tag(p)}${from ? `<small class="muted">replied for ${esc(evTitle(from))}</small>` : ''}</div>${AV.map(([s, sl, sy]) => `<button class="avb ${s}${k === s ? ' on' : ''}" data-cav="${p.id}|${s}" aria-label="${esc(p.name)}: ${sl}">${sy}</button>`).join('')}</div>`;
+  const line = (p, k, from) => `<div class="mem${inSub(p, e.sub) ? '' : ' borrowed'}">${shirt(p.id)}<div><b>${esc(p.name)}</b>${k && !from ? who(p.id) : ''}${pickedAs(p.id)}${tag(p)}${from ? `<small class="muted">replied for ${esc(evTitle(from))}</small>` : ''}${headOut(e, p.id, z) ? `<small class="st-no">${headText(p.id, z)}</small>` : ''}</div>${headOut(e, p.id, z) ? '' : AV.map(([s, sl, sy]) => `<button class="avb ${s}${k === s ? ' on' : ''}" data-cav="${p.id}|${s}" aria-label="${esc(p.name)}: ${sl}">${sy}</button>`).join('')}</div>`;
   const groups = coach ? [...AV, ['', 'No reply', '']].map(([k, l]) => { const ps = here.filter(p => replyOf(p).k === k);
     return ps.length ? `<div class="section-h"><span class="${k ? 'st-' + k : ''}">${l} · ${ps.length}</span></div>${ps.map(p => line(p, k, replyOf(p).from)).join('')}` : ''; }).join('')
     + (away.length ? `<div class="section-h"><span class="st-away">Playing elsewhere · ${away.length}</span></div>${away.map(p => { const {x, n} = elsewhere(p.id), k = replyOf(p).k;
       return `<div class="mem elsewhere">${miniShirt(n, colorOf(x, n), 28)}<div><b>${esc(p.name)}</b><small class="awayas">No. ${n} for ${esc(x.name)} · ${esc(posName(n, x))}</small></div><span class="${k ? 'st-' + k : 'muted'}">${k ? AV.find(a => a[0] === k)[1] : 'No reply'}</span></div>`; }).join('')}` : '') : '';
-  const kids = kidsFor(e, z).map(pid => { const s = statusOf(e.id, pid, z); return `<div class="mem"><div><b>${esc(nameOfPlayer(pid, z))}</b></div><span class="${s ? 'st-' + s : 'muted'}">${s ? AV.find(a => a[0] === s)[1] : 'No reply yet'}</span></div>`; }).join('');
+  const kids = kidsFor(e, z).map(pid => { const s = statusOf(e.id, pid, z); return `<div class="mem"><div><b>${esc(nameOfPlayer(pid, z))}</b></div><span class="${s ? 'st-' + s : 'muted'}">${headOut(e, pid, z) ? headText(pid, z) : s ? AV.find(a => a[0] === s)[1] : 'No reply yet'}</span></div>`; }).join('');
   openSheet(`<div class="eyebrow">${esc(z.groupName)} · ${(EV_TYPES.find(t => t[0] === e.type) || EV_TYPES[2])[1]}${e.sub && subById(e.sub, z) ? ' · ' + esc(subName(e.sub, z)) : ''}</div><h2>${esc(evTitle(e))}</h2>
     ${e.cancelled ? `<p class="warnbox">${esc(cancelText(e))}</p>` : ''}<p class="muted">${homeAwayText(e) ? homeAwayText(e) + ' · ' : ''}${evWhen(e)}${e.location ? '<br>' + esc(e.location) : ''}</p>${e.notes ? `<p>${esc(e.notes).replace(/\n/g, '<br>')}</p>` : ''}
     ${kids}
@@ -7199,7 +7305,7 @@ function newPlan(e){
    comments. A training coach makes their own draft live straight away. Going live replaces the live plan. */
 const myPlanDraft = evId => planDrafts().find(d => d.eventId === evId && !d.peek) || null;
 const waitingPlans = evId => libEditor() ? (S.sync.proposals || []).filter(p => { try { const j = JSON.parse(p.json); return isPld(j) && (!evId || j.eventId === evId); } catch(e){ return false; } }) : [];
-const planItems = p => p.blocks.reduce((n, b) => n + b.items.length, 0);
+const planItems = p => (p.blocks || []).reduce((n, b) => n + (b.items || []).length, 0);
 function planLabel(evId){
   const live = planFor(evId), mine = myPlanDraft(evId), w = waitingPlans(evId).length;
   return ['Training plan', live ? 'live' : '', mine ? (mine.prop && mine.prop.status === 'proposed' ? 'my draft is waiting' : 'my draft') : '', w ? `${w} waiting for you` : ''].filter(Boolean).join(' · ');
@@ -7228,7 +7334,7 @@ function putLive(src, who){
 function planToLibrary(src, who){
   const x = Object.assign({id: uid(), type: 'ses', name: src.name, length: src.length, blocks: copyBlocks(src.blocks), from: {eventId: src.eventId, who: who || ''}}, src.notes ? {notes: src.notes} : {});
   const old = sessions().find(y => !y.draft && y.from && y.from.eventId === src.eventId);
-  if(old){ for(const k of Object.keys(old)) delete old[k]; Object.assign(old, x, {id: x.id = old.id}); } else sessions().unshift(x);
+  if(old){ x.id = old.id || x.id; for(const k of Object.keys(old)) delete old[k]; Object.assign(old, x); } else sessions().unshift(x);
   save();
 }
 // what tapping a session's training plan opens. With a live plan: the live plan itself, read-only for everyone (a
@@ -7242,7 +7348,7 @@ function showPlan(ref){
       ${pr && pr.status === 'returned' ? commentsHtml(pr.comments.filter(c => c.kind === 'returned').slice(-1)) : ''}<div class="row-btns"><button class="btn" id="phMine">Open my draft</button></div>`
       : `<p class="hint">${live ? (ed ? 'To change the live plan, make your own version, then tap Make live.' : 'To suggest changes, make your own version and propose it.') : ed ? 'Start a draft, then tap Make live.' : 'Start a draft and propose it.'} Only you see your draft until then.</p>
       <div class="row-btns">${live ? '<button class="btn" id="phCopy">Make my version</button>' : ''}${e.guestView ? '' : `<button class="btn${live ? ' ghost' : ''}" id="phNew">Start from the session template</button>`}</div>`}</div>
-    ${waits.length ? `<div class="field"><div class="field-label">Versions waiting for you · ${waits.length}</div>${waits.map(q => { const d = JSON.parse(q.json), ws = waitsOn(d, q.extra || []); return `<div class="mcard plcard"><div class="mbody"><b>${esc(q.who || 'A coach')}’s version</b>
+    ${waits.length ? `<div class="field"><div class="field-label">Versions waiting for you · ${waits.length}</div>${waits.map(q => { const d = JSON.parse(q.json), ws = waitsOn(d, q.extra || []); return `<div class="mcard plcard tapcard"><div class="mbody"><button class="mname" data-main data-wlook="${q.id}">${esc(q.who || 'A coach')}’s version</button>
       <div class="mmeta">${ago(q.at)} · ${esc(sum(d))}</div>${commentsHtml(q.comments.slice(-2))}${waitsHtml(ws, partProposals(d, q.extra || []))}
       <div class="mact"><button class="chip" data-wlook="${q.id}">Look</button><button class="chip on" data-wlive="${q.id}"${partProposals(d, q.extra || []) ? '' : ' disabled'}>${ws.length ? 'Make live with its parts' : 'Make live'}</button><button class="chip" data-wback="${q.id}">Send back</button></div></div></div>`; }).join('')}</div>` : ''}
     <div class="row-btns">${live && ed && S.sync.club && planItems(live) ? '<button class="btn ghost" id="phClub">Send to club</button>' : ''}<button class="btn ghost" id="phBack">${e.guestView ? 'Done' : 'Back to the session'}</button></div>
@@ -8180,7 +8286,7 @@ function showHats(){
     ${canHelp() ?'<button class="btn ghost wide" id="hatHelp">Help for coaches and admins</button>' : ''}
     <p class="hint">A code can join you to a team or club, make you a coach or admin, or link your child: it does whatever it was made for.</p>
     <p class="hint">Each role has its own tabs. Coaches, team admins, club admins, players and parents each see only their own tools.</p>
-    <p class="hint" style="text-align:center">Version 3 Dec 2026, 15:29</p>`,
+    <p class="hint" style="text-align:center">Version 3 Dec 2026, 16:10</p>`,
     el => {
       $$('[data-hat]', el).forEach(b => b.addEventListener('click', () => { const [kind, id] = b.dataset.hat.split('|'); setHat(hs.find(x => x.kind === kind && x.id === id)); }));
       $('#hatJoin', el).addEventListener('click', () => { closeSheet(); showGate(true); });
@@ -8622,9 +8728,8 @@ function renderTeamTab(){
   on('#gpHelp', showHelp);
   on('#gpWhoSave', () => { setMyName($('#gpWho', el).value); toast('Name saved'); });
   on('#gpLeave', () => askConfirm('Leave '+z.groupName+'?',
-      leaveText(z) || (isGuest() ? 'Its training plans and drills are removed from this phone. To come back you need a new training invite from the team admin.' : viewer ? 'Its drills are removed from this phone. You need the code to join again.'
-      : others.length ? `Its selections and drills are removed from this phone${n ? `, including ${n} change${n>1?'s':''} you haven't synced` : ''}. The team keeps everything you've synced. To come back you need a new invite from the team admin.`
-      : 'Your selections stay on this phone but stop syncing. To come back you need a new invite from the team admin.'), 'Leave team', leaveGroup));
+      leaveText(z) || (isGuest() ? 'Its training plans and drills are removed from this phone. To come back you need a new training invite from the team admin.' : viewer ? 'Its drills are removed from this phone. You need the code to join again.' : '')
+      + (!viewer && !isGuest() && n ? ` ${n} change${n > 1 ? 's' : ''} on this device ${n > 1 ? 'haven’t' : 'hasn’t'} been sent yet and will be lost: sync first to keep ${n > 1 ? 'them' : 'it'}.` : ''), 'Leave team', leaveGroup));
   on('#gpCode', () => showGate(true));
   if(viewer && (z.kids || []).length){
     myAskCode(z).then(c => { const g = $('#gpKidCode', el); if(g) g.textContent = fmtCode(c); }).catch(() => { const g = $('#gpKidCode', el); if(g) g.textContent = 'Sync first'; });
@@ -9012,7 +9117,10 @@ const HELP = [
     <li><b>Mark as ready</b> tells the other coaches it’s finished. Every coach in the team sees the plan and can change it; players and parents don’t see it.</li></ul>`],
   ['Set the training session template', 'Team admin', 'admin|admin', `<p>Admin → <b>Training</b>. Choose the usual session length and the blocks it splits into. New training plans start from it; plans already made keep their own.</p>`],
   ['Mark a player available or not', '', 'coach|fix', `<p>Tap the fixture, then <b>✓ ? ✗</b> next to the player. Coaches can do this until the end of the day of the fixture, even after parents’ replies have closed.</p>
-    <p>Whether someone can play is set per fixture: there is no squad-wide “unavailable” any more. For an injury, mark them ✗ on each fixture.</p>`],
+    <p>Whether someone can play is set per fixture: there is no squad-wide “unavailable” any more. For an injury, mark them ✗ on each fixture; for a head injury, the team admin enters the date (see <b>Record a head injury</b>).</p>`],
+  ['Record a head injury', 'Team admin', 'admin|squad fix', `<p>Tap the player on the <b>Squad</b> tab, enter the <b>Head injury date</b> and tap <b>Save</b>. They are out of every match and training session for 21 days, the RFU’s minimum, and come off any team sheets for them. Nobody can mark them available or there, or pick them, until then.</p>
+    <p>Coaches see it, and so do the player’s own parents; other families don’t. If the date was a mistake, tap <b>Clear</b>, then <b>Save</b>: the replies given before count again.</p>
+    <p>21 days is the least it can be. The app doesn’t know if a player has recovered: follow the RFU’s graduated return before they play again.</p>`],
   ['Set the positions a player plays', '', 'coach|squad', `<p>Tap the player on the <b>Squad</b> tab, open <b>Positions</b> and tick every position they play. They’re listed first in the drop-down for those shirts.</p>
     <p>The team admin chooses <b>Junior</b> positions (prop, back row, centre, wing) or <b>Adult</b> ones (tight head, openside, inside centre…) at the bottom of the Squad tab.</p>`],
   ['Sub-squads', '', 'coach|squad select', `<p><b>Squad → Sub-squads</b> splits the squad (e.g. Bulls and Bears). Each selection and fixture picks from one sub-squad and can borrow from the others.</p>
@@ -9092,7 +9200,7 @@ async function sendSupport(place, topic, msg, email){
   const id = now + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(36).padStart(2, '0')).join('');
   await fb('POST', ':commit', {writes: [{update: {name: DOCNAME('support/' + id), fields: {kind: sv(place.kind), club: sv(place.club), group: sv(place.group),
     name: sv(place.name), who: sv(place.who), topic: sv(topic), msg: sv(msg), email: sv(email), by: sv(uid), at: {integerValue: String(now)}, status: sv('new'),
-    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('3 Dec 2026, 15:29'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
+    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('3 Dec 2026, 16:10'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
     currentDocument: {exists: false}}]});
 }
 // this phone's requests and their answers, newest first
@@ -9599,6 +9707,7 @@ const coachCanReply = e => Date.now() <= evTimes(e).endAt;
 const canMarkHere = e => { const now = Date.now(), t = evTimes(e); return now >= new Date(e.date + 'T00:00').getTime() && (now <= t.startAt || (!e.time && now <= t.endAt)); };
 const hereOf = (evId, pid, z = S.sync) => { const a = (z.attend || {})[avKey(evId, pid)]; return a ? a.here : null; };
 async function setHere(evId, pid, here, z = S.sync){
+  if(here && headOut(evId, pid, z)) throw new Error(`${nameOfPlayer(pid, z)}: ${headText(pid, z)}`);
   const uid = tokenUid(await fbToken()), k = avKey(evId, pid), now = Date.now();
   await fb('POST', ':commit', {writes:[{update:{name: DOCNAME(`groups/${z.group}/attend/${k}`), fields:{event:{stringValue: evId}, player:{stringValue: pid}, here:{booleanValue: here}, by:{stringValue: uid}, who:{stringValue: z.who || ''}, at:{integerValue: String(now)}}}}]});
   z.attend = z.attend || {}; z.attend[k] = {here, who: z.who || '', at: now}; save();
@@ -9614,7 +9723,8 @@ function showRegister(e){
   const names = squad.filter(p => statusOf(e.id, p.id) !== 'no' || h(p) !== null), out = squad.length - names.length;
   const count = v => names.filter(p => h(p) === v).length;
   openSheet(`<div class="eyebrow">Register · ${esc(evWhen(e))}</div><h2>${esc(evTitle(e))}</h2>
-    <p class="muted"><span class="st-yes">${count(true)} here</span> · <span class="st-no">${count(false)} away</span> · ${count(null)} not marked${out ? ` · ${out} said they can’t come (not listed)` : ''}</p>
+    <p class="muted"><span class="st-yes">${count(true)} here</span> · <span class="st-no">${count(false)} away</span> · ${count(null)} not marked${out ? ` · ${out} can’t come (not listed)` : ''}</p>
+    ${squad.filter(p => headOut(e, p.id)).map(p => `<p class="st-no">${esc(p.name)} · ${headText(p.id)}</p>`).join('')}
     ${names.map(p => { const st = statusOf(e.id, p.id), a = (z.attend || {})[avKey(e.id, p.id)];
       return `<div class="mem"><div><b>${esc(p.name)}</b><small>${st ? AV.find(x => x[0] === st)[1] : 'No reply'}${a && a.who ? ' · marked by ' + esc(a.who) : ''}</small></div>
         <button class="avb yes${h(p) === true ? ' on' : ''}" data-rh="${p.id}|1">Here</button><button class="avb no${h(p) === false ? ' on' : ''}" data-rh="${p.id}|0">Away</button></div>`; }).join('')
