@@ -55,9 +55,17 @@ main{flex:1;min-height:0;position:relative}
 .view{position:absolute;inset:0;display:flex;flex-direction:column}
 .scroll{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:14px 16px 28px}
 
-/* tab bar */
+/* tab bar. It runs to the very bottom of the screen: the page has no safe-area strip under it, the tabs' own padding
+   keeps their names clear of the phone's bar. On an iPhone that's a thin line, so they can sit close to it. */
+:root{--sab:env(safe-area-inset-bottom,0px);padding-bottom:0!important}
+:root:has(.tabbar[hidden]) body{padding-bottom:var(--sab)}
 .tabbar{display:grid;grid-template-columns:repeat(5,1fr);border-top:1px solid var(--line);background:var(--panel)}
 .tabbar button{background:none;border:0;padding:7px 0 6px;display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--muted);font:600 11px/1 var(--body);letter-spacing:.06em;text-transform:uppercase}
+.tabbar button{padding-bottom:calc(6px + var(--sab))}
+@supports (-webkit-touch-callout:none){
+  .tabbar button{padding-bottom:calc(6px + max(0px, var(--sab) - 22px))}
+  @media (display-mode:standalone){ html{height:100vh} }   /* opened from the home screen, 100% can stop short of the bottom */
+}
 .tabbar button[aria-selected="true"]{color:var(--accent)}
 .kstate{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0}.kstate small::before{content:'';display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--muted)}.kstate.on small::before{background:var(--ok,#5BC77A)}.kstate.wait small::before{background:var(--accent)}.kstate.off small::before{background:var(--danger,#E4573F)}
 .evcard.cancelled .evtitle{text-decoration:line-through;opacity:.7}
@@ -472,12 +480,18 @@ body.romove #edPlayers, body.romove #edBanner, body.romove #edPasses, body.romov
 body.qd #edPlayers, body.qd #showChip, body.qd #edPasses, body.qd #edHint, body.qd #edBanner, body.qd #tPrev, body.qd #tNext, body.qd:not(.tut) #tCount{display:none!important}
 body.romove #edQuick, body.romove #qdBar, body.romove #qdTray{display:none!important}
 /* Show me how (the tutorial): its card, and the pulse on what to tap */
-.tutcard{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 12px;min-height:60px;background:var(--accent);color:var(--accent-ink)}
-.tut-t{flex:1 1 200px;min-width:0;font-size:14.5px;font-weight:600;line-height:1.25}
-.tut-t small{display:block;font:700 11px/1.3 var(--body);letter-spacing:.06em;text-transform:uppercase;opacity:.75}
+.tutcard{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:5px 12px 6px;background:var(--accent);color:var(--accent-ink)}
+.tut-t{display:contents}
+.tut-t small{flex:1 1 0;min-width:0;white-space:nowrap;font:700 11px/1.3 var(--body);letter-spacing:.06em;text-transform:uppercase;opacity:.75}
+/* what to do: always one line. When it's too long it scrolls by itself, or with a finger (tuLine) */
+.tut-t span,.tutcard.insheet{white-space:nowrap;overflow-x:auto;overflow-y:hidden;overscroll-behavior:contain;scrollbar-width:none;font-size:14.5px;font-weight:600;line-height:1.35}
+.tut-t span::-webkit-scrollbar,.tutcard.insheet::-webkit-scrollbar{display:none}
+.tut-t span{order:3;flex:0 0 100%;min-width:0}
+.tut-t span.more{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 30px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 30px),transparent)}
+@media (min-width:640px){ .tut-t small{flex:none} .tut-t span{order:0;flex:1 1 0} }
 .tut-n{display:inline-block;width:20px;height:20px;line-height:20px;border-radius:50%;background:var(--accent-ink);color:var(--accent);font-style:normal;font-size:12px;text-align:center}
-.tutcard.insheet{min-height:0;border-radius:10px;margin:0 0 8px;font-size:14.5px;font-weight:600;line-height:1.25;display:block}
-.tut-b{flex:none;display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+.tutcard.insheet{border-radius:10px;margin:0 0 8px;padding:8px 12px;display:block}
+.tut-b{flex:none;display:flex;gap:6px;justify-content:flex-end}
 .tutcard .chip{background:rgba(0,0,0,.15);border-color:rgba(0,0,0,.25);color:var(--accent-ink)}
 .tutcard .chip.on{background:var(--accent-ink);color:var(--accent)}
 body.tut #moveEditor .toolrow, body.tut #edEdit, body.tut #qdHint{display:none!important}
@@ -4403,14 +4417,33 @@ function tuSteps(m){
 function tuNow(m){ const st = tuSteps(m), i = st.findIndex(s => !s.ok); return {i, n: st.length, s: i < 0 ? null : st[i]}; }
 const tuEndCard = () => `<div class="tut-t"><small>Finished</small><span>${TU.two ? 'That’s the whole drill.' : 'That’s an animation.'} ${!syncing() ? 'Keep it, or throw it away?' : `If you keep it, it’s a draft only you can see. When it’s ready, tap <b>${curated() ? 'Propose to the team' : 'Share with coaches'}</b> on its card.`}</span></div>
       <div class="tut-b"><button class="chip" data-tu="back">Back</button><button class="chip on" data-tu="keep">${syncing() ? 'Keep as a draft' : 'Keep it'}</button><button class="chip" data-tu="throw">Throw away</button></div>`;
+// put the card's words in, unless they're the same: a button being pressed must not be replaced under the finger
+function tuSet(html){ const card = $('#tuCard'); if(card.dataset.h === html && card.firstChild) return; card.dataset.h = html; card.innerHTML = html; tuLine($('.tut-t span', card)); }
+// a line too long for the screen scrolls to its end and back by itself, twice, until it's touched
+function tuLine(el){
+  if(!el) return; const run = el.tuRun = (el.tuRun || 0) + 1, over = () => el.scrollWidth - el.clientWidth;
+  const edge = () => el.classList.toggle('more', over() - el.scrollLeft > 2), stop = () => { el.tuRun++; };
+  if(!el.tuOn){ el.tuOn = true; el.addEventListener('scroll', edge); for(const ev of ['pointerdown', 'wheel', 'touchstart']) el.addEventListener(ev, stop, {passive: true}); }
+  el.scrollLeft = 0; requestAnimationFrame(edge); if(matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  let x = 0, last = 0, wait = 1600, goes = 2;
+  const tick = t => {
+    if(el.tuRun !== run || !el.isConnected) return; const dt = last ? Math.min(60, t - last) : 0; last = t;
+    if(over() <= 2) return void setTimeout(() => requestAnimationFrame(tick), 400);   // it fits, or isn't showing yet
+    if(wait > 0) wait -= dt;
+    else if(x >= over()){ x = 0; el.scrollLeft = 0; wait = 1600; if(!--goes) return; }
+    else { x = Math.min(over(), x + dt * .055); el.scrollLeft = x; if(x >= over()) wait = 1600; }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
 // the card, and the pulse on the button to tap. Called when Quick draw's bar is redrawn, never while a finger is drawing.
 function tuRender(){
   if(TU && TU.two) return t2Card();
-  const on = tuOn() && qdOn(), card = $('#tuCard'); card.dataset.h = ''; document.body.classList.remove('tut2'); document.body.classList.toggle('tut', on); card.hidden = !on;
+  const on = tuOn() && qdOn(), card = $('#tuCard'); document.body.classList.remove('tut2'); document.body.classList.toggle('tut', on); card.hidden = !on;
   $$('.tupulse').forEach(x => x.classList.remove('tupulse')); if(!on) return;
   const m = curMove(), {i, n, s} = tuNow(m), q = ME.qd;
   if(!s){
-    card.innerHTML = tuEndCard();
+    tuSet(tuEndCard());
     return;
   }
   let [txt, sel] = s.say;
@@ -4418,8 +4451,8 @@ function tuRender(){
     const [num, name] = {place: [1, 'Place'], trace: [2, 'Runs'], ball: [3, 'Ball']}[s.at];
     sel = `#qdBar [data-qs="${s.at}"]`; txt = `NEXT: Tap <b><i class="tut-n">${num}</i> ${name}</b>`;
   }
-  card.innerHTML = `<div class="tut-t"><small>Step ${i + 1} of ${n}</small><span>${txt}</span></div>
-    <div class="tut-b">${i ? '<button class="chip" data-tu="back">Back</button>' : ''}<button class="chip" data-tu="skip">Skip</button><button class="chip" data-tu="exit">Exit</button></div>`;
+  tuSet(`<div class="tut-t"><small>Step ${i + 1} of ${n}</small><span>${txt}</span></div>
+    <div class="tut-b">${i ? '<button class="chip" data-tu="back">Back</button>' : ''}<button class="chip" data-tu="skip">Skip</button><button class="chip" data-tu="exit">Exit</button></div>`);
   const t = $(sel || '#qdTray .qdshirt.on'); if(!t) return; if(sel) t.classList.add('tupulse');
   const tray = $('#qdTray'); if(tray.contains(t)) tray.scrollLeft += t.getBoundingClientRect().left - tray.getBoundingClientRect().left - (tray.clientWidth - t.offsetWidth) / 2;
 }
@@ -4439,7 +4472,7 @@ function tuPlayed(){ if(!tuOn()) return;
 function tuTiming(box, m){
   if(!tuOn() || !qdOn() || TU.two) return; const was = tuNow(m).s; tuRender(); if(!was || !(was.hold || was.play === 'again')) return;
   const b = TU.ids[1], plus = $('[data-st="hold:1:1"]', box), t = was.hold ? plus : $('.sheetx'), at = plus && plus.closest('.step'); if(!at) return;
-  at.insertAdjacentHTML('beforebegin', `<div class="tutcard insheet">${was.hold ? `Tap <b>+</b> until #${b} holds it for <b>4</b> frames. Each frame is a quarter of a second.` : 'That’s the pass delayed. Tap <b>×</b> to close this.'}</div>`);
+  at.insertAdjacentHTML('beforebegin', `<div class="tutcard insheet">${was.hold ? `Tap <b>+</b> until #${b} holds it for <b>4</b> frames. Each frame is a quarter of a second.` : 'That’s the pass delayed. Tap <b>×</b> to close this.'}</div>`); tuLine(at.previousElementSibling);
   if(t) t.classList.add('tupulse');
 }
 $('#tuCard').addEventListener('click', e => { const b = e.target.closest('[data-tu]'), m = tuMove(); if(!b || !m) return;
@@ -4613,7 +4646,7 @@ function t2Hint(m){
   const s = t2Steps(m)[TU.i], old = $('.t2hint', sheetEl); if(!s || !s.hint || !$('#miSub, #cnAdd', sheetEl)){ if(old) old.remove(); return; }
   const [txt, sel] = s.hint($('#mvBox', sheetEl) ? (ME.tlFor || '').split(':').pop() : 'ball'), t = $(sel, sheetEl);
   let h = old; if(!h){ h = document.createElement('div'); h.className = 'tutcard insheet t2hint'; $('.sheetx', sheetEl).after(h); }
-  if(h.innerHTML !== txt) h.innerHTML = txt;
+  if(h.dataset.h !== txt){ h.dataset.h = txt; h.innerHTML = txt; tuLine(h); }
   if(!t) return; t.classList.add('tupulse');
   if(TU.hintAt !== sel || !old){ TU.hintAt = sel; 
     // bring it into view only if it's out of sight: moving things would put one tap too many on another button
@@ -4632,7 +4665,7 @@ function t2Card(){
     html = `<div class="tut-t"><small>Step ${TU.i + 1} of ${all.length}</small><span>${txt}</span></div>
     <div class="tut-b">${TU.i || JSON.stringify(m) !== TU.snaps[0] ? '<button class="chip" data-tu="back">Back</button>' : ''}<button class="chip${s.auto && there ? ' on' : ''}" data-tu="skip">${s.auto ? 'Do it for me' : 'Skip'}</button><button class="chip" data-tu="exit">Exit</button></div>`;
   }
-  if(card.dataset.h !== html || !card.firstChild){ card.dataset.h = html; card.innerHTML = html; }   // a button being pressed must not be replaced under the finger
+  tuSet(html);
   const t = sel && $(sel); if(t) t.classList.add('tupulse');
 }
 function t2Tap(a){
@@ -8126,7 +8159,7 @@ function showHats(){
     ${canHelp() ?'<button class="btn ghost wide" id="hatHelp">Help for coaches and admins</button>' : ''}
     <p class="hint">A code can join you to a team or club, make you a coach or admin, or link your child: it does whatever it was made for.</p>
     <p class="hint">Each role has its own tabs. Coaches, team admins, club admins, players and parents each see only their own tools.</p>
-    <p class="hint" style="text-align:center">Version 3 Dec 2026, 14:36</p>`,
+    <p class="hint" style="text-align:center">Version 3 Dec 2026, 15:14</p>`,
     el => {
       $$('[data-hat]', el).forEach(b => b.addEventListener('click', () => { const [kind, id] = b.dataset.hat.split('|'); setHat(hs.find(x => x.kind === kind && x.id === id)); }));
       $('#hatJoin', el).addEventListener('click', () => { closeSheet(); showGate(true); });
@@ -9038,7 +9071,7 @@ async function sendSupport(place, topic, msg, email){
   const id = now + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(36).padStart(2, '0')).join('');
   await fb('POST', ':commit', {writes: [{update: {name: DOCNAME('support/' + id), fields: {kind: sv(place.kind), club: sv(place.club), group: sv(place.group),
     name: sv(place.name), who: sv(place.who), topic: sv(topic), msg: sv(msg), email: sv(email), by: sv(uid), at: {integerValue: String(now)}, status: sv('new'),
-    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('3 Dec 2026, 14:36'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
+    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('3 Dec 2026, 15:14'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
     currentDocument: {exists: false}}]});
 }
 // this phone's requests and their answers, newest first
