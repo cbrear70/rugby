@@ -2694,7 +2694,7 @@ function renderMoves(){
       ${drafts.length ? drafts.map(card).join('') : `<p class="hint">${cur8 ? (grp ? 'New animations' : 'New drills') + ' start here. When one is ready, tap Propose to the team: a training coach adds it to the team’s animations or sends it back with comments.' : (grp ? 'New animations' : 'New drills') + ' start here. Nobody else sees a draft until you tap Share with coaches.'}</p>`}` : ''}
     <div class="section-h"><span>${grp ? (cur8 ? 'Team animations' : 'Shared with '+esc(S.sync.groupName)) : catName+' drills'} · ${shared.length}</span><span>${S.teams.length > 1 ? 'Used by all selections' : ''}</span></div>
     ${cur8 && shared.length ? '<p class="hint">The team admin looks after these. To change one, tap Make my copy, then propose your version.</p>' : ''}
-    ${shared.length ? shared.map(card).join('') : grp ? `<p class="hint">Nothing shared${catName ? ' in ' + catName : ''} yet. ${cur8 ? 'Animations a training coach adds appear here.' : 'Animations you share, and ones from the other coaches, appear here.'}</p>` : `<div class="empty">No ${catName.toLowerCase()} drills yet. Tap New drill, pick the shirts involved, then drag each one to its start and finish.</div>`}
+    ${shared.length ? shared.map(card).join('') : grp ? `<p class="hint">Nothing shared${catName ? ' in ' + catName : ''} yet. ${cur8 ? 'Animations a training coach adds appear here.' : 'Animations you share, and ones from the other coaches, appear here.'}</p>` : `<div class="empty">No ${catName.toLowerCase()} drills yet. Tap New ${catName.toLowerCase()} drill, put shirts on the pitch, draw their runs, then tap the passing order.</div>`}
     ${grp ? drillShelf(clubDrills().filter(m => !cur || catOf(m) === cur), 'Club animations', clubSub(), 'cm') + drillShelf(appDrills().filter(m => !cur || catOf(m) === cur), 'Starter animations', 'Come with the app', 'm') : ''}`;
   wireLibTabs(el);
   $$('[data-tabcat]', el).forEach(b => b.addEventListener('click', () => { S.ui.drillCat = b.dataset.tabcat; save(); renderMoves(); }));
@@ -7757,7 +7757,7 @@ function showHats(){
     ${canHelp() ?'<button class="btn ghost wide" id="hatHelp">Help for coaches and admins</button>' : ''}
     <p class="hint">A code can join you to a team or club, make you a coach or admin, or link your child: it does whatever it was made for.</p>
     <p class="hint">Each role has its own tabs. Coaches, team admins, club admins, players and parents each see only their own tools.</p>
-    <p class="hint" style="text-align:center">Version 3 Dec 2026, 12:58</p>`,
+    <p class="hint" style="text-align:center">Version 3 Dec 2026, 13:12</p>`,
     el => {
       $$('[data-hat]', el).forEach(b => b.addEventListener('click', () => { const [kind, id] = b.dataset.hat.split('|'); setHat(hs.find(x => x.kind === kind && x.id === id)); }));
       $('#hatJoin', el).addEventListener('click', () => { closeSheet(); showGate(true); });
@@ -8468,6 +8468,31 @@ function renderAdminTab(){
    they ask their coach or team admin in person. */
 const canHelp = () => hatsOnPhone().some(x => x.kind === 'coach' || x.kind === 'club');
 const HELP = [
+  ['Tutorial: your first animation', '', 'coach|moves', `<p>Make a short move, step by step: <b>9 passes to 10, 10 passes to 12</b>. It’s easiest on a computer with a mouse.</p>
+    <p><b>Place the players</b></p>
+    <ol><li>Open <b>Drills → Animations</b> and tap <b>New animation</b>. To file it under a classification, pick that first. Only ones already in use are shown; you can also set it when you name the animation.</li>
+    <li>Tap shirt <b>9</b> under the pitch (scroll the shirts sideways if you can’t see it), then tap where 9 starts.</li>
+    <li>Shirt 10 is picked for you: tap where 10 starts. Then tap shirt <b>12</b> and where 12 starts. Drag a shirt to adjust it.</li>
+    <li>Tap <b>Next: runs ›</b>.</li></ol>
+    <p><b>Draw the runs</b></p>
+    <ol><li>Press on shirt <b>10</b>, drag along its route and let go where the run ends. Do the same for <b>12</b>. Leave 9 standing still.</li>
+    <li>Tap shirt <b>12</b>, then <b>+</b> next to <b>Starts after</b>, so 12 sets off half a second later. Tap <b>Deselect</b>.</li>
+    <li>Tap <b>Next: ball ›</b>.</li></ol>
+    <p><b>Pass the ball and watch it</b></p>
+    <ol><li>Tap <b>9</b>, then <b>10</b>, then <b>12</b>. Yellow numbers show the order, and the dashed white line is the ball’s path.</li>
+    <li>Tap <b>Play ▶</b>. The <b>½</b> button changes the speed (¼ or Real) and <b>Loop</b> repeats it.</li>
+    <li>If a pass goes forward, change when it goes in <b>Timing</b>, or make the receiver start later in <b>2 Runs</b>.</li></ol>
+    <p><b>Name it and finish</b></p>
+    <ol><li>Tap the name at the top, fill in the name, description and classification, then tap <b>Save</b>. Keep children’s names out of it, in case you share it by link or video.</li>
+    <li>Tap <b>Done</b>. It’s now read-only: tap <b>Edit</b> to change it.</li>
+    <li>It’s a draft only you can see. On its card in the Animations list, tap <b>Share with coaches</b>, or <b>Propose to the team</b> if that’s what it shows.</li></ol>
+    <p><b>If something isn’t working</b></p>
+    <ul><li><b>Shirts won’t move:</b> tap <b>Edit</b>. If there’s no Edit button, tap <b>Make my copy</b> on its card.</li>
+    <li><b>The pitch slides instead of drawing a run:</b> the drag started on the grass. Start it on the shirt.</li>
+    <li><b>“Back at the start. Go again”:</b> it had been left part-way through and has gone back to the start. Draw again.</li>
+    <li><b>“#10 already has the ball”:</b> tap the player who receives the pass.</li>
+    <li><b>You can’t see everyone:</b> tap <b>Whole pitch</b>.</li>
+    <li><b>No Send as a video button:</b> add some players, then tap <b>Done</b>. If it still isn’t there, that browser can’t make videos.</li></ul>`],
   ['Create an animation (Quick draw)', '', 'coach|moves', `<ol><li>Open the <b>Drills</b> tab, pick <b>Animations</b> and tap <b>New animation</b> (with a classification picked, such as Backs, it’s <b>New backs animation</b>). It opens in <b>Quick draw</b>, which has three steps.</li>
     <li><b>1 Place:</b> tap a shirt under the pitch, then tap the pitch to put it down. It moves on to the next shirt, so keep tapping. <b>+ Whole team, + Forwards, + Backs</b> and <b>+ Lineout</b> add a group: drag any of its shirts to move them all.</li>
     <li><b>2 Runs:</b> press on a shirt and draw where it runs. The time comes from the distance and the pace: tap <b>Run</b> to change it to Sprint or Jog. <b>Wait − +</b> makes a run start later. To give several players the same run, tap their shirts first, then draw from one of them or tap where they run to.</li>
@@ -8495,9 +8520,16 @@ const HELP = [
     <li><b>Move a run earlier or later:</b> in the Movement view, pick <b>Run 1, Run 2…</b> and change its start frame. It slides within the wait on either side of it. Once the wait after it is used up, the runs after it move later too.</li>
     <li><b>Speeds and pauses:</b> in the Movement view, <b>Paint speeds</b> sets frames to Still, Jog, Run or Sprint. <b>Select a frame</b> lets you add a pause there, or change or remove one.</li>
     <li><b>Passes</b> sets who has the ball and when it’s passed. <b>Players</b> adds or removes shirts and the ball.</li></ul>`],
-  ['Share a drill with the coaches or players', '', 'coach|moves', `<ul><li><b>Share with coaches</b> (on the drill’s card) sends it to the other coaches. <b>Move to drafts</b> takes it back off their phones.</li>
-    <li><b>Share with players</b> lets players and parents watch it (they can’t change it). They get it the next time they open the app.</li>
-    <li><b>Send to another team</b> needs that team’s send code (on their Team tab).</li></ul>`],
+  ['Share an animation or drill with the coaches or players', '', 'coach|moves', `<p>What you see depends on your role. Team admins, and the training coaches they name, look after the team’s library. Other coaches propose things to it.</p>
+    <p><b>Team admins and training coaches</b></p>
+    <ul><li><b>Share with coaches</b> (on an animation’s card) sends it to the other coaches. <b>Move to drafts</b> takes it back off their phones. For a draft drill, it’s <b>Add to team drills</b>.</li>
+    <li><b>Share with players</b> (on a shared animation’s card) lets players and parents watch it; they can’t change it. <b>Hide from players</b> takes it back. Players and parents see animations only, not drill sheets.</li>
+    <li><b>Send to another team</b> needs that team’s send code (on their Team tab).</li>
+    <li>What other coaches propose is at the top of the list, under <b>Proposed to the team</b>: add it, or <b>Send back</b> with comments.</li></ul>
+    <p><b>Other coaches</b></p>
+    <ul><li>Tap <b>Propose to the team</b> on your draft. A training coach adds it to the team’s library or sends it back with comments. You keep your draft either way, and <b>Withdraw</b> takes the proposal back while it’s waiting.</li>
+    <li>If it’s sent back, change it and send it again from its card.</li>
+    <li>To change something already in the team’s library, tap <b>Make my copy</b>, then propose your version.</li></ul>`],
   ['Share a drill with a permanent link', '', 'coach|moves', `<p>Open the drill’s <b>Share</b> and tap <b>Make permanent link</b>. Anyone with the link can watch the drill, without the app or joining the team, and it always shows your latest version: change the drill and the link updates on the next sync.</p>
     <ul><li><b>Stop sharing</b> (on the same Share sheet) stops it working. Anyone who opens it then sees that it’s no longer shared. Deleting the drill stops its link too.</li>
     <li>Each team can have 50 live links. Stopping one frees a space; ask your club admin if you need more.</li>
@@ -8626,7 +8658,7 @@ async function sendSupport(place, topic, msg, email){
   const id = now + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(36).padStart(2, '0')).join('');
   await fb('POST', ':commit', {writes: [{update: {name: DOCNAME('support/' + id), fields: {kind: sv(place.kind), club: sv(place.club), group: sv(place.group),
     name: sv(place.name), who: sv(place.who), topic: sv(topic), msg: sv(msg), email: sv(email), by: sv(uid), at: {integerValue: String(now)}, status: sv('new'),
-    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('3 Dec 2026, 12:58'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
+    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('3 Dec 2026, 13:12'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
     currentDocument: {exists: false}}]});
 }
 // this phone's requests and their answers, newest first
