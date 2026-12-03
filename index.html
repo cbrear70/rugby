@@ -6538,6 +6538,7 @@ function showGate(canClose){
     <div class="field"><label class="field-label" for="gtWho">Your name</label><input id="gtWho" type="text" placeholder="Shown to your team, e.g. Chris" value="${esc((S.sync||{}).who||'')}"></div>
     <div class="field"><label class="field-label" for="gtDob">Your date of birth</label><input id="gtDob" type="date" max="${ymd(new Date())}" value="${esc(S.dob || '')}">
       <p class="hint">Used to identify child accounts.</p></div>
+    ${termsOk() ? '' : `<div class="field"><label class="check"><input type="checkbox" id="gtTerms"><span>I agree to the ${termsLink('terms of use')}</span></label><p class="hint">${TERMS_HEAD}</p></div>`}
     <button class="btn wide" id="gtJoin">Join</button>
     ${home ? '<button class="btn ghost wide" id="gtHome">How to put the app on your home screen</button>' : ''}
     <div class="field" id="gtPairBox">
@@ -6578,13 +6579,15 @@ function showGate(canClose){
     const code = normCode($('#gtCode', g).value);
     if(code.length !== 10) return err('Enter the 10-character code you were given.'); if(!who()) return err('Enter your name.');
     const dob = $('#gtDob', g).value; if(!dobOk(dob)) return err('Enter your date of birth.'); S.dob = dob; save();
+    const tick = $('#gtTerms', g); if(tick && !tick.checked) return err('Tick to agree to the terms of use.');
+    if(tick) agreeTerms();
     busy(true); err('Checking…');
     try { const r = await redeem(code, who()); if(r.err){ err(r.err); busy(false); return; }
       if(r.sent){ if(/join=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search); g.hidden = true;
         toast(`Sent to ${r.sent}. You'll be linked when they next open the app.`); return; }
       if(r.club){ if(/join=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search); g.hidden = true;
         toast(`Welcome to ${r.name}`); if(r.invited === 'parent') pickClubTeams(r.club); else showClub(r.club); return; }
-      await enter(r.grp, r.role, r.note);
+      await enter(r.grp, r.role, r.note); sendTerms().catch(() => {});
       // a parent not linked yet: the Children tab, to say which child is theirs
       if(r.role === 'parent' && !r.kid){ setHat(hatsOnPhone().find(x => x.kind === 'parent') || {kind: 'parent', id: 'family'}, 'kids'); if(!r.asked) toast(`Welcome to ${r.grp.name}. Now tell us which child is yours.`); }
       // a child's code: open the children, showing the new one
@@ -6608,6 +6611,7 @@ function showGate(canClose){
       syncDot(); renderAll(); showTab(hatTabs()[0]);
       toast('This device is added: ' + [t && `${t} team${t > 1 ? 's' : ''}`, cl && `${cl} club${cl > 1 ? 's' : ''}`].filter(Boolean).join(' and ') + ', as on your phone');
       if(syncing()){ if(kept) await chooseUploads(); else runSync(null, true); }
+      setTimeout(askTerms, 3000);
     } catch(e){ err(niceErr(e)); busy(false); }
   };
   $('#gtPairGo', g).addEventListener('click', pairGo);
@@ -6936,6 +6940,35 @@ async function publishRoster(){
 const LIMITS = {location: 80, notes: 300};
 // the privacy policy (cbrear70.github.io repo, privacy/index.html), linked wherever people join or ask for help
 const PRIVACY_URL = 'https://cbrear70.github.io/privacy/';
+/* Terms of use (cbrear70.github.io repo, terms/index.html): agreed to when joining, and asked once of anyone who joined
+   before them, or when TERMS_VERSION goes up. They include permission to record head injury dates, so that is said here
+   too, not only on the page. S.terms = {v, at, sent: {team: v}}; each team's member entry gets terms = '<version>|<when>'
+   (sendTerms; refused until the rules that allow it are published, then sent the next time the app opens). */
+const TERMS_URL = 'https://cbrear70.github.io/terms/', TERMS_VERSION = 1;
+const termsLink = (text = 'Terms of use') => `<a href="${TERMS_URL}" target="_blank" rel="noopener">${text}</a>`;
+const TERMS_HEAD = 'They include permission for your team to record the date of a head injury, for you as an adult player or for your children, so the player is rested for 21 days. You can withdraw it at any time.';
+const termsOk = () => !!(S.terms && S.terms.v === TERMS_VERSION);
+function agreeTerms(){ if(!termsOk()) S.terms = {v: TERMS_VERSION, at: Date.now(), sent: {}}; save(); }
+async function sendTerms(){
+  if(!termsOk() || !fbOn()) return;
+  const todo = teamsOnPhone().filter(z => z.role !== 'guest' && !z.removed && S.terms.sent[z.group] !== TERMS_VERSION); if(!todo.length) return;
+  const me = tokenUid(await fbToken());
+  for(const z of todo) try {
+    await fb('POST', ':commit', {writes:[{update:{name: DOCNAME(`groups/${z.group}/members/${me}`), fields:{terms:{stringValue: S.terms.v + '|' + S.terms.at}}}, updateMask:{fieldPaths:['terms']}, currentDocument:{exists:true}}]});
+    S.terms.sent[z.group] = TERMS_VERSION; save();
+  } catch(e){}
+}
+// someone already in a team or club: ask, once nothing else is open (Not now asks again the next time the app opens)
+function askTerms(){
+  if(!fbOn() || TEST_AS || !(teamsOnPhone().length || clubsOnPhone().length)) return;
+  if(termsOk()) return void sendTerms().catch(() => {});
+  if(!sheetEl.hidden || !$('#gate').hidden || curMove()) return void setTimeout(askTerms, 5000);
+  openSheet(`<div class="eyebrow">Rugby Team Picker</div><h2>Terms of use</h2>
+    <p>Please read and agree to the ${termsLink('terms of use')}.</p><p>${TERMS_HEAD}</p>
+    <p class="muted">If a player is under 18, their parent or carer gives this permission, not the player.</p>
+    <div class="row-btns"><button class="btn" id="tmAgree">I agree</button><button class="btn ghost" data-close>Not now</button></div>`,
+    el => $('#tmAgree', el).addEventListener('click', () => { agreeTerms(); closeSheet(); toast('Thank you'); sendTerms().catch(() => {}); }));
+}
 const privacyLink = (text = 'Privacy policy') => `<a href="${PRIVACY_URL}" target="_blank" rel="noopener">${text}</a>`;
 const CANCEL_REASONS = [['weather', 'Weather'], ['pitch', 'Pitch unplayable'], ['opposition', 'Opposition cancelled'], ['other', 'Other']];
 const cancelReason = e => e.cancelled ? (CANCEL_REASONS.find(r => r[0] === e.cancelled.reason) || CANCEL_REASONS[3])[1] : '';
@@ -8286,7 +8319,7 @@ function showHats(){
     ${canHelp() ?'<button class="btn ghost wide" id="hatHelp">Help for coaches and admins</button>' : ''}
     <p class="hint">A code can join you to a team or club, make you a coach or admin, or link your child: it does whatever it was made for.</p>
     <p class="hint">Each role has its own tabs. Coaches, team admins, club admins, players and parents each see only their own tools.</p>
-    <p class="hint" style="text-align:center">Version 3 Dec 2026, 16:10</p>`,
+    <p class="hint" style="text-align:center">Version 3 Dec 2026, 17:20</p>`,
     el => {
       $$('[data-hat]', el).forEach(b => b.addEventListener('click', () => { const [kind, id] = b.dataset.hat.split('|'); setHat(hs.find(x => x.kind === kind && x.id === id)); }));
       $('#hatJoin', el).addEventListener('click', () => { closeSheet(); showGate(true); });
@@ -8696,7 +8729,7 @@ function renderTeamTab(){
   const card = `<div class="gcard" style="--gc:${groupColour(z.group)}"><span class="eyebrow">${z.clubName ? esc(z.clubName) + ' · ' : ''}${roleName(z.role || 'coach')}</span><b>${esc(z.groupName)}</b><small>${isGuest() ? 'Its training plans and drills' : viewer ? `${S.moves.length} drill${S.moves.length===1?'':'s'} from your coaches` : `${S.teams.length} selection${S.teams.length===1?'':'s'}, ${S.moves.length} drill${S.moves.length===1?'':'s'}`}</small></div>`;
   const tail = `<div class="field"><label class="field-label" for="gpWho">Your name in the team</label><div class="add-row"><input id="gpWho" type="text" value="${esc(z.who||'')}"><button class="btn ghost" id="gpWhoSave">Save</button></div></div>
     <button class="btn ghost wide" id="gpCode">Enter a code</button>
-    <p class="hint">No messaging, by design. ${privacyLink()}</p>
+    <p class="hint">No messaging, by design. ${privacyLink()} · ${termsLink()}</p>
     ${z.role === 'player' && dobOk(S.dob) && !isAdult(S.dob) ? '<p class="hint">To leave the team, ask your parent or carer, or the team admin: they can remove this phone.</p>' : `<button class="btn danger" id="gpLeave">Leave ${esc(z.groupName)}</button>`}`;
   const guestHtml = `${card}
     <p class="muted">Last synced ${ago(z.lastSync)}. ${n ? `${n} change${n>1?'s':''} on this phone not sent yet (they go on their own shortly).` : 'No changes waiting to be sent.'}</p>
@@ -9200,7 +9233,7 @@ async function sendSupport(place, topic, msg, email){
   const id = now + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(36).padStart(2, '0')).join('');
   await fb('POST', ':commit', {writes: [{update: {name: DOCNAME('support/' + id), fields: {kind: sv(place.kind), club: sv(place.club), group: sv(place.group),
     name: sv(place.name), who: sv(place.who), topic: sv(topic), msg: sv(msg), email: sv(email), by: sv(uid), at: {integerValue: String(now)}, status: sv('new'),
-    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('3 Dec 2026, 16:10'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
+    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('3 Dec 2026, 17:20'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
     currentDocument: {exists: false}}]});
 }
 // this phone's requests and their answers, newest first
@@ -9555,7 +9588,7 @@ function renderKidsTab(){
       <button class="btn ghost" data-kas>Send request</button></div>`).join('')}
     <p class="hint">The team admin checks each request${teamsOnPhone().some(z => z.role !== 'player') ? ', and may ask a parent already linked to the child' : ''}. You see nothing new until you are linked.</p>
     <button class="btn wide" id="kdJoin">Enter a code</button>
-    <p class="hint">No messaging, by design. ${privacyLink()}</p>
+    <p class="hint">No messaging, by design. ${privacyLink()} · ${termsLink()}</p>
     ${clubs.map(c => `<div class="field"><div class="field-label">More teams at ${esc(c.name)}</div><div data-kclub="${c.id}"><p class="muted">Loading…</p></div></div>`).join('')}
     ${parentTeams.length ? `<div class="field"><div class="field-label">Your teams as a parent</div>${parentTeams.map(z => `<div class="mem"><span class="sdot" style="--sc:${groupColour(z.group)}"></span><div><b>${esc(z.groupName)}</b><small>${esc(kidsOf(z).map(k => nameOfPlayer(k, z)).join(', ') || 'no child linked')}</small></div><button class="chip" data-kleave="${z.group}">Leave</button></div>`).join('')}</div>` : ''}`;
   const zOf = g => teamsOnPhone().find(x => x.group === g);
@@ -9802,6 +9835,7 @@ window.addEventListener('pagehide', sendOnHide);
 window.addEventListener('online', () => scheduleAutoSend(2e3));
 if(fbOn()) setTimeout(loadConfig, 600);
 if(fbOn()) setTimeout(checkLinkRequests, 2000);
+setTimeout(askTerms, 3500);
 window.addEventListener('hashchange', checkJoinLink);
 window.__rtp = {switchGroup, showGroup, get S(){return S;}, ME, encodeCode, decodeCode, handleImport, posAt, FB, runSync, showGate, checkInbox, sendToGroup, redeem, leaveGroup, showClub, showTab, setHat, showSelections, hatsOnPhone, showPair, makePairCode, myDevices, redeemPairCode, openPaired};
 })();
