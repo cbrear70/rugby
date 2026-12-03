@@ -7757,7 +7757,7 @@ function showHats(){
     ${canHelp() ?'<button class="btn ghost wide" id="hatHelp">Help for coaches and admins</button>' : ''}
     <p class="hint">A code can join you to a team or club, make you a coach or admin, or link your child: it does whatever it was made for.</p>
     <p class="hint">Each role has its own tabs. Coaches, team admins, club admins, players and parents each see only their own tools.</p>
-    <p class="hint" style="text-align:center">Version 2 Dec 2026, 13:51</p>`,
+    <p class="hint" style="text-align:center">Version 3 Dec 2026, 12:58</p>`,
     el => {
       $$('[data-hat]', el).forEach(b => b.addEventListener('click', () => { const [kind, id] = b.dataset.hat.split('|'); setHat(hs.find(x => x.kind === kind && x.id === id)); }));
       $('#hatJoin', el).addEventListener('click', () => { closeSheet(); showGate(true); });
@@ -8468,13 +8468,33 @@ function renderAdminTab(){
    they ask their coach or team admin in person. */
 const canHelp = () => hatsOnPhone().some(x => x.kind === 'coach' || x.kind === 'club');
 const HELP = [
-  ['Create a drill (a move)', '', 'coach|moves', `<ol><li>Open the <b>Drills</b> tab and pick <b>Forwards, Backs, Penalty or Skills</b>.</li>
-    <li>Tap <b>New … drill</b> and tick the shirts involved (and the ball).</li>
-    <li>Drag each shirt to where it starts. Tap a shirt to see its path, and drag the ring or dot at the end of the path to where it finishes.</li>
-    <li>Double-tap a shirt for its Movement view: when it starts, how long the run takes, extra runs and speeds.</li>
-    <li>Tap <b>Passes</b> to set who has the ball and when it’s passed. <b>Cones</b> adds cones.</li>
-    <li>Tap the drill’s name to rename it, add a description or change its length. Press play to watch it.</li></ol>
-    <p>New drills are <b>drafts</b>: only you can see them until you share them (see the next question).</p>`],
+  ['Create an animation (Quick draw)', '', 'coach|moves', `<ol><li>Open the <b>Drills</b> tab, pick <b>Animations</b> and tap <b>New animation</b> (with a classification picked, such as Backs, it’s <b>New backs animation</b>). It opens in <b>Quick draw</b>, which has three steps.</li>
+    <li><b>1 Place:</b> tap a shirt under the pitch, then tap the pitch to put it down. It moves on to the next shirt, so keep tapping. <b>+ Whole team, + Forwards, + Backs</b> and <b>+ Lineout</b> add a group: drag any of its shirts to move them all.</li>
+    <li><b>2 Runs:</b> press on a shirt and draw where it runs. The time comes from the distance and the pace: tap <b>Run</b> to change it to Sprint or Jog. <b>Wait − +</b> makes a run start later. To give several players the same run, tap their shirts first, then draw from one of them or tap where they run to.</li>
+    <li><b>3 Ball:</b> tap who starts with the ball, then each receiver in turn. <b>Timing</b> changes when each pass goes. <b>Play ▶</b> shows it.</li>
+    <li>Tap the name at the top to rename it, add a description or change its classification or length.</li></ol>
+    <p><b>Undo</b> steps back through your Quick draw changes. <b>Cones</b> adds cones, and shirts and runs snap onto them. The length adjusts itself to fit the runs and passes, up to 100 frames.</p>
+    <p>New animations are <b>drafts</b>: only you can see them. When one is ready, tap <b>Share with coaches</b> on its card, or <b>Propose to the team</b> if that’s what it shows (a training coach then adds it or sends it back).</p>
+    <p>To use it in a training plan, add it to a drill or straight into a block with <b>+ Animation</b>.</p>`],
+  ['Change a run in an animation', '', 'coach|moves', `<p>An animation opens to watch only. Tap <b>Edit</b> first, and <b>Done</b> when you’ve finished. If there’s no Edit button, tap <b>Make my copy</b> and change that.</p>
+    <p><b>Redraw part of a run</b></p>
+    <ol><li>Tap <b>Quick draw</b> and go to <b>2 Runs</b>. (In Fine-tune, tap the shirt, then <b>✎ Redraw part</b>.)</li>
+    <li>Click a point on the run’s line. A pulsing blue dot marks it, and the top of the pitch says which frame it is.</li>
+    <li>Drag from the blue dot to draw the new route. Finish back on the line to change just that bit; finish anywhere else to replace the rest of that run.</li></ol>
+    <p>The player keeps the pace they had at that point. Their later runs keep their shape and move to fit. Tap <b>✕</b> to stop without redrawing, or <b>Undo</b> (<b>Undo redraw</b> in Fine-tune) to put it back.</p>
+    <p><b>Change the whole run</b></p>
+    <ul><li><b>Draw it again:</b> in 2 Runs, draw from the shirt. This replaces <b>all</b> that player’s runs and pauses with one run.</li>
+    <li><b>Pace or start:</b> in 2 Runs, tap the shirt, then the pace or <b>Starts after − +</b>. Changing the pace also leaves one run without pauses; changing the start keeps them.</li>
+    <li><b>Take it out:</b> tap the shirt, then <b>Clear run</b>.</li></ul>
+    <p>If a player has pauses or more than one run, use Redraw part or Fine-tune so you don’t lose them.</p>`],
+  ['Fine-tune an animation: move players, add runs and pauses', '', 'coach|moves', `<p>Tap <b>Edit</b>, then <b>Fine-tune</b> if you’re in Quick draw. Both work on the same animation, so you can switch between them.</p>
+    <ul><li><b>Move a player from one frame on:</b> go to the frame with the slider, then drag the shirt. The run bends to reach the new spot (from its last bend, or its start), and the rest of that run and their later runs come too, keeping their shape and timing. If they’re waiting on that frame, the run before finishes at the new spot. On frame 1 the whole path moves. If they don’t move yet, dragging them on a later frame makes their first run.</li>
+    <li><b>Change one spot only:</b> tap the shirt to see its frame dots, then drag a dot. Double-tap a dot to take that bend out. <b>Straighten</b> takes out all the bends.</li>
+    <li><b>Move the start or finish:</b> drag the ring or dot at either end of the path.</li>
+    <li><b>Add a run:</b> double-tap the shirt for its Movement view and use <b>Add run</b>. You’re taken to its last frame: drag the shirt to where it should finish. <b>Remove last run</b> takes it off again.</li>
+    <li><b>Move a run earlier or later:</b> in the Movement view, pick <b>Run 1, Run 2…</b> and change its start frame. It slides within the wait on either side of it. Once the wait after it is used up, the runs after it move later too.</li>
+    <li><b>Speeds and pauses:</b> in the Movement view, <b>Paint speeds</b> sets frames to Still, Jog, Run or Sprint. <b>Select a frame</b> lets you add a pause there, or change or remove one.</li>
+    <li><b>Passes</b> sets who has the ball and when it’s passed. <b>Players</b> adds or removes shirts and the ball.</li></ul>`],
   ['Share a drill with the coaches or players', '', 'coach|moves', `<ul><li><b>Share with coaches</b> (on the drill’s card) sends it to the other coaches. <b>Move to drafts</b> takes it back off their phones.</li>
     <li><b>Share with players</b> lets players and parents watch it (they can’t change it). They get it the next time they open the app.</li>
     <li><b>Send to another team</b> needs that team’s send code (on their Team tab).</li></ul>`],
@@ -8606,7 +8626,7 @@ async function sendSupport(place, topic, msg, email){
   const id = now + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(36).padStart(2, '0')).join('');
   await fb('POST', ':commit', {writes: [{update: {name: DOCNAME('support/' + id), fields: {kind: sv(place.kind), club: sv(place.club), group: sv(place.group),
     name: sv(place.name), who: sv(place.who), topic: sv(topic), msg: sv(msg), email: sv(email), by: sv(uid), at: {integerValue: String(now)}, status: sv('new'),
-    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('2 Dec 2026, 13:51'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
+    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('3 Dec 2026, 12:58'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
     currentDocument: {exists: false}}]});
 }
 // this phone's requests and their answers, newest first
