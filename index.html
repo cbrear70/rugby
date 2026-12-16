@@ -422,7 +422,9 @@ body.romove #edPlayers, body.romove #edBanner, body.romove #edPasses, body.romov
 .mdesc{color:var(--muted);font-size:13.5px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .mmeta{font-size:12px;color:var(--muted);letter-spacing:.03em}
 .mact{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
-#rsBox{display:flex;flex-direction:column;gap:12px}#rsBox .row-btns{margin:0}.reselrow{margin:0 0 10px}#rsBox .chip:disabled,#rsBox .btn:disabled{opacity:.4}
+#rsBox{display:flex;flex-direction:column;gap:12px}#rsBox .row-btns{margin:0}.evnav{display:flex;margin:0 0 12px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--panel2);flex:none}.evnav button{flex:1 1 auto;min-height:44px;padding:6px 8px;border:0;border-left:1px solid var(--line);background:none;color:var(--ink);font:600 14px/1.2 var(--body)}.evnav button:first-child{border-left:0}.evnav button.on{background:var(--accent);color:var(--accent-ink)}.sheet .evnav{margin:0}
+.evcard[data-cur]{outline:2px solid var(--accent);outline-offset:-1px}.evcur{font:800 12px/1 var(--display);letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin-bottom:5px}
+.reselrow{margin:0 0 10px}#rsBox .chip:disabled,#rsBox .btn:disabled{opacity:.4}
 .mcard.plcard.tapcard .mname{font-size:16px;line-height:1.15}
 .mcard.hasmenu{position:relative;padding-right:52px}
 .cmbtn{position:absolute;top:4px;right:4px;width:44px;height:44px;background:none;border:0;color:var(--muted);font:800 22px/1 var(--body)}
@@ -1063,7 +1065,7 @@ function addPeriod(t){ const N = periodCount(t); if(N >= MAX_PERIODS) return fal
 // drop the last team and its subs
 function removePeriod(t){ const N = periodCount(t); if(N <= 2) return false; delete t['half' + N]; t.periods = N - 1; if(+S.ui.half > N - 1) S.ui.half = N - 1; save(); return true; }
 // open another selection
-function openSelection(tid){ S.currentTeamId = tid; save(); }
+function openSelection(tid){ S.currentTeamId = tid; delete S.ui.pendFix; save(); }
 // a new empty selection, opened
 function createSelection(name){ const nt = newTeam((name || '').trim() || 'New selection'); S.teams.push(nt); S.currentTeamId = nt.id; save(); return nt; }
 // delete a selection (there's always one left); if it was the open one, open the first
@@ -1084,7 +1086,7 @@ function selectionForEvent(e){
     S.teams.push(t);
     auto = autoPick(t, e);
   }
-  S.currentTeamId = t.id; save(); return {t, base, auto};
+  S.currentTeamId = t.id; delete S.ui.pendFix; save(); return {t, base, auto};
 }
 // the players on another team sheet the same day as fixture e (not counting the draft t is a coach's version of)
 const pickedElsewhere = (t, e) => new Set(S.teams.filter(x => x.id !== t.id && x.id !== t.variantOf && x.eventId && (v => v && v.date === e.date)(selEventOf(x)))
@@ -1453,11 +1455,14 @@ const viewOf = tab => /^c(teams|cal|people|lib)$/.test(tab) ? 'club' : tab; // t
 function showTab(tab){
   if(tab === 'fix' && TAB !== 'fix') S.ui.fixPast = false;
   const allowed = hatTabs(); if(!allowed.includes(tab)) tab = allowed[0];
-  TAB = tab; S.ui.tab = tab; save();
+  const came = TAB !== tab; TAB = tab; S.ui.tab = tab; save();
   $$('.tabbar [data-tab]').forEach(b => { b.setAttribute('aria-selected', b.dataset.tab === tab); b.hidden = !allowed.includes(b.dataset.tab); });
   for(const v of ['pitch','squad','select','moves','fix','train','team','admin','kids','club']) $('#v-'+v).hidden = v !== viewOf(tab);
   if(tab !== 'moves') stopPlay();
   renderAll();
+  // Selection and Squad show replies too: bring in the latest on opening them, as Fixtures does
+  if((tab === 'select' || tab === 'squad') && fixOn() && hatKind() === 'coach' && !fixLoading && fixStale(S.sync)) refreshFixtures(false);
+  const pf = came && tab === 'pitch' && pendingFix(); if(pf) toast(`No team picked for ${evTitle(pf)} yet: this is ${team().name}`);
 }
 $$('.tabbar [data-tab]').forEach(b => b.addEventListener('click', () => { if(!sheetEl.hidden) closeSheet(); endTrips(); showTab(b.dataset.tab); }));
 /* Return trips: something opened from a training plan (a drill now; pages and links later) goes back to the plan when
@@ -1816,11 +1821,12 @@ function setSubPlayers(subId, pids){
 function newSub(name){ const subs = subsOf(); return {id: uid(), name, color: SUB_COLOURS[subs.length % SUB_COLOURS.length], order: subs.length}; }
 
 /* ---------- SQUAD TAB ---------- */
-// the next date with a match (not cancelled), its fixtures, and the team sheets picked for them; day '' without fixtures
+// the chosen fixture's day, else the next date with a match (not cancelled), its fixtures, and the team sheets picked for them; day '' without fixtures
 function nextMatchDay(){
-  const day = fixOn() && syncing() ? fixData().events.filter(e => e.type === 'match' && !e.cancelled && !evPast(e)).map(e => e.date).sort()[0] || '' : '';
+  const ch = chosenFix(), day = ch ? ch.date : fixOn() && syncing() ? fixData().events.filter(e => e.type === 'match' && !e.cancelled && !evPast(e)).map(e => e.date).sort()[0] || '' : '';
   const dayEvents = day ? fixData().events.filter(e => e.date === day && !e.cancelled) : [];
-  return {day, dayEvents, daySheets: day ? S.teams.filter(x => x.eventId && dayEvents.some(e => e.id === x.eventId)) : []};
+  if(ch) dayEvents.sort((a, b) => (b === ch) - (a === ch)); // the chosen one first
+  return {day, ch, dayEvents, daySheets: day ? S.teams.filter(x => x.eventId && dayEvents.some(e => e.id === x.eventId)) : []};
 }
 function renderSquad(){
   const t = team(), el = $('#squadBody');
@@ -1830,12 +1836,12 @@ function renderSquad(){
   const bySquad = subsOf().length > 0 && !S.ui.squadAll;
   // Shirts shown against each player: those on the team sheets for the next match day (one fixture or several that
   // day). Without fixtures, the open selection's, as before.
-  const {day, dayEvents, daySheets: ds} = nextMatchDay(), daySheets = day ? ds : [t];
+  const {day, ch, dayEvents, daySheets: ds} = nextMatchDay(), daySheets = day ? ds : [t];
   const picksOf = pid => daySheets.map(x => ({x, n: numberOf(x, pid)})).filter(q => q.n);
   // a player not picked that day shows their reply for it: ✓ available, ? maybe, ✗ not (their own sub-squad's fixture first)
-  const dayReply = p => { for(const e of [...dayEvents].sort((a, b) => inSub(p, b.sub) - inSub(p, a.sub))){ const k = statusOf(e.id, p.id); if(k) return k; } return ''; };
+  const dayReply = p => { for(const e of [...dayEvents].sort((a, b) => inSub(p, b.sub) - inSub(p, a.sub) || (b === ch) - (a === ch))){ const k = statusOf(e.id, p.id); if(k) return k; } return ''; };
   const replyMark = p => { const k = day && dayReply(p); return k ? `<span class="rmark st-${k}" title="${AV.find(a => a[0] === k)[1]}">${AV.find(a => a[0] === k)[2]}</span>` : ''; };
-  const dayNote = day ? `<p class="hint" style="margin:-4px 0 8px">Shirts for the next match day, ${esc(evWhen(dayEvents[0]).split(' · ')[0])}: ${daySheets.length ? daySheets.map(x => esc(x.name)).join(', ') : 'no team sheets picked yet'}.</p>` : '';
+  const dayNote = day ? `<p class="hint" style="margin:-4px 0 8px">${ch ? `Shirts and replies for <b>${esc(evTitle(ch))}</b>` : 'Shirts for the next match day'}, ${esc(evWhen(dayEvents[0]).split(' · ')[0])}: ${daySheets.length ? daySheets.map(x => esc(x.name)).join(', ') : 'no team sheets picked yet'}.</p>` : '';
   el.innerHTML = `
     <form class="add-row" id="addForm" autocomplete="off">
       <input id="newName" type="text" placeholder="New player's name" aria-label="New player's name">
@@ -1954,31 +1960,42 @@ function renderSelect(){
   const canResel = !!linked && !linked.cancelled && !evPast(linked) && !ro;
   // the selection's own players not on this sheet: those who can play first, then the rest (folded away below the sheet).
   // On match day it's a register: tap a player to tick them off as there, again to undo (the order stays put)
-  const unpicked = squadSorted().filter(p => (!own || subOfPlayer(p) === own) && !numberOf(t, p.id)).sort((a, b) => md ? 0 : canPlay(b) - canPlay(a));
+  const upRank = p => ({yes: 0, maybe: 1, no: 3})[avOf(p)] ?? 2, upCount = ps => !ev ? ps.length
+    : [['yes', 'available'], ['maybe', 'maybe'], ['', 'no reply'], ['no', 'not']].map(([k, l]) => [ps.filter(p => (avOf(p) || '') === k).length, l]).filter(([n]) => n).map(([n, l]) => `${n} ${l}`).join(', ');
+  const unpicked = squadSorted().filter(p => (!own || subOfPlayer(p) === own) && !numberOf(t, p.id)).sort((a, b) => md ? 0 : upRank(a) - upRank(b));
   const upRow = p => md
     ? `<button class="prow regrow${here(p) ? ' on' : ' off'}" data-reg="${p.id}" aria-pressed="${here(p)}"><span class="dot${here(p) ? '' : ' off'}"></span><span class="who"><b>${esc(p.name)}</b><small>${esc(p.pos || 'No position set')}${avOf(p) ? ' · ' + AV.find(a => a[0] === avOf(p))[1].toLowerCase() : ' · no reply'}${(w => w.length ? ' · ' + esc(w.join(', ')) : '')(pickedIn(p.id))}</small></span><span class="${here(p) ? 'st-yes' : 'muted'}">${here(p) ? '✓ There' : 'Not there'}</span></button>`
     : `<div class="prow${canPlay(p) ? '' : ' off'}"><span class="dot${canPlay(p) ? '' : ' off'}"></span><span class="who"><b>${esc(p.name)}</b><small>${esc(p.pos || 'No position set')}${ev && avOf(p) ? ' · ' + AV.find(a => a[0] === avOf(p))[1].toLowerCase() : ev ? ' · no reply' : ''}${(w => w.length ? ' · ' + esc(w.join(', ')) : '')(pickedIn(p.id))}</small></span></div>`;
-  const avail = S.players.filter(p => (!own || subOfPlayer(p) === own) && canPlay(p)).length, pickedAll = starters + bench, lent = allShirts(t).filter(n => { const p = playerAt(t,n); return p && isBorrowed(p); }).length;
+  const avail = linked ? avCounts(linked).yes : S.players.filter(p => (!own || subOfPlayer(p) === own) && (!ev || avOf(p) === 'yes')).length, pickedAll = starters + bench, lent = allShirts(t).filter(n => { const p = playerAt(t,n); return p && isBorrowed(p); }).length;
   // the next match day's fixtures (today's, if there are any; matches, and any event that has a team sheet), at most
   // two, the open one lit. Tapping one opens its team sheet (made the first time), so the Pitch tab shows the same one.
   // The last chip opens the other selections, and names the open one when it isn't in the row.
   const coming = up.filter(e => !e.cancelled && (e.type === 'match' || selectionFor(e)));
-  const fixList = coming.filter(e => e.date === (coming[0] || {}).date).slice(0, 2);
-  const lastChip = linked && fixList.includes(linked) ? 'Other ▾' : esc(t.name) + ' ▾';
-  const fixRow = fixList.length ? `<div class="mact fixsels">${fixList.map(e => { const s = selectionFor(e); return `<button class="chip${linked === e ? ' on' : ''}${s && s.forPlayers ? ' pubd' : ''}" data-fixsel="${e.id}"><b>${esc(evWhen(e).split(' · ')[0])}</b> ${esc(evTitle(e))}${s && s.forPlayers ? ' ✓' : ''}</button>`; }).join('')}<button class="chip selchip${lastChip === 'Other ▾' ? '' : ' on'}" data-selpick>${lastChip}</button></div>`
+  // The chosen fixture is always in the row, however far off; one with no team sheet yet says so, with the way to pick it.
+  const pend = pendingFix(), cur = pend || linked, fixList = coming.filter(e => e.date === (coming[0] || {}).date).slice(0, 2);
+  if(cur && coming.includes(cur) && !fixList.includes(cur)) fixList.push(cur);
+  const lastChip = cur && fixList.includes(cur) ? 'Other ▾' : esc(t.name) + ' ▾';
+  const fixRow = fixList.length ? `<div class="mact fixsels">${fixList.map(e => { const s = selectionFor(e); return `<button class="chip${cur === e ? ' on' : ''}${s && s.forPlayers ? ' pubd' : ''}" data-fixsel="${e.id}"><b>${esc(evWhen(e).split(' · ')[0])}</b> ${esc(evTitle(e))}${s && s.forPlayers ? ' ✓' : ''}</button>`; }).join('')}<button class="chip selchip${lastChip === 'Other ▾' ? '' : ' on'}" data-selpick>${lastChip}</button></div>`
     : `<div class="mact" style="margin-bottom:8px">${selChip()}</div>`;
+  const wireRow = () => $$('[data-fixsel]', el).forEach(b => b.addEventListener('click', () => { const e = up.find(x => x.id === b.dataset.fixsel) || cur; if(e && e !== cur) pickFor(e); }));
+  if(pend){
+    el.innerHTML = `${fixRow}<div class="evnote">No team picked yet for <b>${esc(evTitle(pend))}</b> · ${esc(evWhen(pend))}<p class="hint">${avSummary(pend)}</p></div>${evNav(pend, 'team')}
+      <button class="btn wide" id="pickPend">Pick the team</button><p class="hint" style="margin-top:8px">Fills a draft from the players who said they’re available. Nobody else sees it until you publish it, except the other coaches.</p>`;
+    wireRow(); wireEvNav(pend, 'team', el); $('#pickPend', el).addEventListener('click', () => pickFor(pend)); return;
+  }
   // match day: just the register line above the sheet (no counts, no fixture card: they're on the touchline)
   el.innerHTML = `${fixRow}
-    ${md ? '' : `<div class="selstats"><span><b>${avail}</b> available${own ? ' in ' + esc(subName(own)) : ''}</span><span><b>${pickedAll}</b> picked</span>${lent ? `<span class="bor"><b>${lent}</b> borrowed</span>` : ''}</div>
+    ${md ? '' : `<div class="selstats"><span><b>${avail}</b> ${ev ? 'available' : 'players'}${own ? ' in ' + esc(subName(own)) : ''}</span><span><b>${pickedAll}</b> picked</span>${lent ? `<span class="bor"><b>${lent}</b> borrowed</span>` : ''}</div>
     ${own ? `<p class="hint">${subTag(own)} Picks from ${esc(subName(own))} · ${S.players.filter(p => subOfPlayer(p) === own).length} players. Others are listed below them to borrow.</p>` : ''}`}
     ${md ? (ps => `<p class="mdnote"><b>Register</b> · <span class="st-yes">${ps.filter(here).length} of ${ps.length} here</span> · <span class="muted">tap a shirt when they arrive</span></p>`)(allShirts(t).map(n => playerAt(t, n)).filter(Boolean))
     : t.eventId && fixOn() ? `<div class="evnote">${linked ? `Team sheet for <b>${esc(evTitle(linked))}</b> · ${esc(evWhen(linked))}<p class="hint">${avSummary(linked)}</p>` : 'The fixture this team sheet was for has been deleted.'}</div>`
     : ev ? `<p class="hint">Not a fixture’s team sheet. Availability shown is for <b>${esc(evTitle(ev))}</b> · ${esc(evWhen(ev).split(' · ')[0])}: tap a fixture above to pick its team.</p>` : ''}
+    ${linked && fixOn() ? evNav(linked, 'team') : ''}
     ${canResel ? `<div class="mact reselrow"><button class="chip" id="reSel">↻ Reselect team</button>${canUndoReselect(t) ? '<button class="chip" id="reUndo">Undo reselect</button>' : ''}</div>` : ''}
     <div class="section-h"><span>${startersLabel(t)} · ${starters}/${N}</span><span>${t.eventId && syncing() && !isVersion(t) ? `<button class="chip${t.forPlayers ? ' pubd' : ' on'}" id="pubSel">${t.forPlayers ? 'Published ✓' : 'Publish'}</button> ` : ''}${verBtns}</span></div>${verNote}${verList}
     ${onPitch.map(row).join('')}
     ${B ? `<div class="section-h"><span>Replacements · ${bench}/${B}</span></div>${subs.map(row).join('')}` : ''}
-    ${unpicked.length ? `<details class="unpicked" id="selUnpicked"${S.ui.showUnpicked ? ' open' : ''}><summary class="section-h"><span>Not picked · ${md ? `${unpicked.filter(here).length} there, ${unpicked.filter(p => !here(p)).length} not` : `${unpicked.filter(canPlay).length} available${unpicked.some(p => !canPlay(p)) ? `, ${unpicked.filter(p => !canPlay(p)).length} not` : ''}`}</span></summary>
+    ${unpicked.length ? `<details class="unpicked" id="selUnpicked"${S.ui.showUnpicked ? ' open' : ''}><summary class="section-h"><span>Not picked · ${md ? `${unpicked.filter(here).length} there, ${unpicked.filter(p => !here(p)).length} not` : upCount(unpicked)}</span></summary>
       ${md ? '<p class="hint">Tap a player when they arrive, so you can pick them. Tap again to undo.</p>' : ''}<div class="list">${unpicked.map(upRow).join('')}</div></details>` : ''}
     <p class="hint" style="margin-top:10px">${N}-a-side with ${B} replacement${B===1?'':'s'}. Change this in Selection settings (the ▾ chip at the top).</p>
     ${S.players.length ? '' : '<p class="empty" style="margin-top:14px">Add players on the Squad tab first.</p>'}
@@ -2004,7 +2021,7 @@ function renderSelect(){
     try { if(hereOf(md.id, pid) === true) await clearHere(md.id, pid); else await setHere(md.id, pid, true); } catch(err){ toast(niceErr(err)); }
     renderSelect(); }));
   const un = $('#selUnpicked', el); if(un) un.addEventListener('toggle', () => { S.ui.showUnpicked = un.open; save(); });
-  $$('[data-fixsel]', el).forEach(b => b.addEventListener('click', () => { const e = up.find(x => x.id === b.dataset.fixsel) || linked; if(e && e !== linked) pickFor(e); }));
+  wireRow(); if(linked && fixOn()) wireEvNav(linked, 'team', el);
   // Publish: players and parents see the team sheet (and who is picked) from the next sync, which runs straight away
   const pb = $('#pubSel', el); if(pb) pb.addEventListener('click', () => t.forPlayers
     ? askConfirm('Unpublish the team sheet?', 'Players and parents stop seeing it, and their fixture cards stop saying who is selected.', 'Unpublish', () => { delete t.forPlayers; save(); renderSelect(); runSync(null, true); toast('Team sheet unpublished'); })
@@ -7179,13 +7196,14 @@ function renderFixtures(){
     .map(e => ({z, pid, e}))).sort((a, b) => evTimes(a.e).closeAt - evTimes(b.e).closeAt) : [];
   const players = family.length && family.every(z => z.role === 'player');
   let month = '';
+  const chosen = coach ? chosenFix() : null; // the one Selection and Squad are showing
   const card = ({e, z}) => {
     const d = evDate(e), m = d.toLocaleDateString('en-GB', {month: 'long', year: 'numeric'}), head = m !== month ? `<div class="section-h"><span>${m}</span></div>` : ''; month = m;
     const mine = z === S.sync && coach, ref = z.group + '|' + e.id;
     // a fixture whose team sheet is published stands out, for coaches and for players and parents alike
     const pubd = !e.cancelled && (mine ? S.teams.some(t => t.eventId === e.id && t.forPlayers) : mySheets(e, z).length > 0);
-    return `${head}<div class="evcard tapcard ev-${e.type}${e.cancelled ? ' cancelled' : ''}${pubd ? ' pubd' : ''}" data-ev="${e.id}"><div class="evdate"><small>${d.toLocaleDateString('en-GB', {weekday: 'short'})}</small><b>${d.getDate()}</b><small>${d.toLocaleDateString('en-GB', {month: 'short'})}</small></div>
-      <div class="evbody">${pubd ? '<div class="evsel">Team selected</div>' : ''}${multi ? teamPill(z) : ''}<button class="evtitle" data-evopen="${ref}">${esc(evTitle(e))}</button>
+    return `${head}<div class="evcard tapcard ev-${e.type}${e.cancelled ? ' cancelled' : ''}${pubd ? ' pubd' : ''}" data-ev="${e.id}"${mine && e === chosen ? ' data-cur' : ''}><div class="evdate"><small>${d.toLocaleDateString('en-GB', {weekday: 'short'})}</small><b>${d.getDate()}</b><small>${d.toLocaleDateString('en-GB', {month: 'short'})}</small></div>
+      <div class="evbody">${mine && e === chosen ? '<div class="evcur">Open now</div>' : ''}${pubd ? '<div class="evsel">Team selected</div>' : ''}${multi ? teamPill(z) : ''}<button class="evtitle" data-evopen="${ref}">${esc(evTitle(e))}</button>
         <div class="evmeta"><span class="evtag">${(EV_TYPES.find(t => t[0] === e.type) || EV_TYPES[2])[1]}</span>${homeAwayText(e) ? ' · ' + homeAwayText(e) : ''}${e.sub && subById(e.sub, z) ? ' ' + subTag(e.sub, z) : ''}${e.time ? ' · ' + e.time + (e.end ? '–' + e.end : '') : ''}${e.location ? ' · ' + esc(e.location) : ''}</div>
         ${e.cancelled ? `<div class="closed st-no">${esc(cancelText(e))}</div>` : resultText(e) ? `<div class="result">${esc(resultText(e))}</div>` : !evPast(e) && closeDaysOf(e) ? `<div class="closed">Replies close end of ${dayName(closeDay(e))}</div>` : ''}
         ${mine ? `<button class="avsum" data-evopen="${ref}">${avSummary(e)}</button>` : ''}
@@ -7227,13 +7245,14 @@ async function refreshFixtures(loud){
   // groups this phone has been removed from are skipped quietly
   try { const r = await Promise.allSettled(fixScope().map(z => loadFixtures(z).catch(e => { if(e.status === 403 && z !== S.sync) z.removed = true; throw e; })));
     const bad = r.filter(x => x.status === 'rejected'); if(loud) toast(bad.length === r.length ? niceErr(bad[0].reason) : 'Fixtures up to date'); }
-  finally { fixLoading = false; if(TAB === 'fix') renderFixtures(); else if(TAB === 'select') renderSelect(); }
+  finally { fixLoading = false; if(TAB === 'fix') renderFixtures(); else if(TAB === 'squad'){ if(!$('#newName:focus') && !($('#newName') || {}).value) renderSquad(); } else if(TAB === 'select' && !$('#selectBody select:focus')) renderSelect(); }
 }
 // the teams the Fixtures tab covers: the open team for a coach or player, the children's teams for a parent
 const fixScope = () => hatKind() === 'parent' ? familyTeams() : syncing() ? [fixData(S.sync)] : [];
 function showEvent(ref){
   const [g, id] = ref.includes('|') ? ref.split('|') : [S.sync.group, ref], z = fixTeam(g), e = z && z.events.find(x => x.id === id); if(!e) return;
   const coach = z === S.sync && hatKind() === 'coach', coachElsewhere = !coach && !viewerRole(z.role), linked = coach && selectionFor(e);
+  if(coach && chooseFix(e)) renderAll(); // the other tabs follow
   const who = pid => { const a = z.avail[avKey(e.id, pid)]; return a && a.who ? ` <small>· ${esc(a.who)}${a.at ? ', ' + ago(a.at) : ''}</small>` : ''; };
   // with a team sheet for the fixture, each picked player shows their shirt; the others an empty space, so names line up
   const shirt = pid => { const n = linked && numberOf(linked, pid); return linked ? n ? miniShirt(n, colorOf(linked, n), 28) : '<span class="noshirt"></span>' : ''; };
@@ -7259,9 +7278,9 @@ function showEvent(ref){
     ${e.cancelled ? `<p class="warnbox">${esc(cancelText(e))}</p>` : ''}<p class="muted">${homeAwayText(e) ? homeAwayText(e) + ' · ' : ''}${evWhen(e)}${e.location ? '<br>' + esc(e.location) : ''}</p>${e.notes ? `<p>${esc(e.notes).replace(/\n/g, '<br>')}</p>` : ''}
     ${kids}
     ${!coach ? mySheets(e, z).map(sh => `<div class="section-h"><span>Team sheet${mySheets(e, z).length > 1 ? ' · ' + esc(sh.name) : ''}</span></div>${sheetPitch(sh, z, kidsOf(z))}`).join('') : ''}
-    ${coach ? `<p class="avsum">${avSummary(e)}</p>
+    ${coach ? `${evNav(e, 'avail')}<p class="avsum">${avSummary(e)}</p>
       ${resultText(e) ? `<p class="result">${esc(resultText(e))}</p>` : ''}
-      <div class="row-btns">${e.type === 'training' ? `<button class="btn" id="evPlan">${planLabel(e.id)}</button>` : ''}${e.type === 'match' || linked ? `<button class="btn" id="evPick">${linked ? `Open selection · ${pickedCount(linked)} picked` : 'Pick the team'}</button>` : ''}<button class="btn ghost" id="evReg">Register</button>${e.type === 'match' ? '<button class="btn ghost" id="evScore">Score</button>' : ''}<button class="btn ghost" id="evEdit">Edit</button></div>
+      <div class="row-btns">${e.type === 'training' ? `<button class="btn" id="evPlan">${planLabel(e.id)}</button>` : ''}${e.type === 'match' && !linked ? '<button class="btn" id="evPick">Pick the team</button>' : ''}${e.type === 'match' ? '<button class="btn ghost" id="evScore">Score</button>' : ''}<button class="btn ghost" id="evEdit">Edit</button></div>
       <p class="hint">${closeDaysOf(e) ? `Parents’ replies ${repliesOpen(e) ? 'close' : 'closed'} at the end of ${dayName(closeDay(e))}. ` : ''}${coachCanReply(e) ? 'Tap ✓ ? ✗ to mark a player yourself (until the end of the day of the event).' : 'Replies can no longer be changed.'}</p>${groups}` : ''}
     ${coach && !evPast(e) ? `<button class="btn ${e.cancelled ? '' : 'danger'} wide" id="evCancel">${e.cancelled ? 'Reinstate this event' : 'Cancel this event'}</button>` : ''}
     ${coachElsewhere ? `<button class="btn" id="evOpen">Open as coach of ${esc(z.groupName)} to see replies</button>` : ''}
@@ -7279,7 +7298,7 @@ function showEvent(ref){
       });
       const pk = $('#evPick', el); if(pk) pk.addEventListener('click', () => pickFor(e)); // matches only (or a training sheet already made)
       const pn = $('#evPlan', el); if(pn) pn.addEventListener('click', () => showPlan(ref));
-      $('#evReg', el).addEventListener('click', () => showRegister(e));
+      wireEvNav(e, 'avail', el);
       const sb = $('#evScore', el); if(sb) sb.addEventListener('click', () => showScore(e));
       if(!coachCanReply(e)) $$('[data-cav]', el).forEach(b => b.disabled = true);
       $$('[data-cav]', el).forEach(b => b.addEventListener('click', async () => {
@@ -8054,7 +8073,42 @@ function editSub(sub){
 
 /* Selections for fixtures: "Pick the team" on an event opens the selection linked to it (t.eventId), or makes one,
    starting from the standing selection for the same sub-squad, so there's a team sheet for every match. */
-const selectionFor = e => S.teams.find(t => t.eventId === e.id);
+// (with duplicates, the one that's open, so every screen shows the same one)
+const selectionFor = e => S.teams.find(t => t.eventId === e.id && t.id === S.currentTeamId) || S.teams.find(t => t.eventId === e.id);
+/* The chosen fixture: one for the whole app, so Selection, Squad, Fixtures and the fixture's own screens agree. It's
+   the fixture of the open team sheet, or one opened on Fixtures that has no team sheet yet (S.ui.pendFix = {id, over:
+   the selection open at the time}; opening any selection ends that). Coaches only; null for a past or cancelled one. */
+const openFixOf = () => selEventOf(draftOf(team()) || team());
+function pendingFix(){
+  const p = S.ui.pendFix; if(!p || p.over !== S.currentTeamId || !fixOn() || hatKind() !== 'coach') return null;
+  const e = fixData().events.find(x => x.id === p.id); return e && !e.cancelled && !evPast(e) && !selectionFor(e) ? e : null;
+}
+function chosenFix(){
+  if(!fixOn() || hatKind() !== 'coach') return null;
+  const e = pendingFix() || openFixOf(); return e && !e.cancelled && !evPast(e) ? e : null;
+}
+// a coach opened fixture e: it's the chosen one now. True if that changed anything.
+function chooseFix(e){
+  if(!fixOn() || e.cancelled || evPast(e) || (chosenFix() || {}).id === e.id) return false;
+  const t = selectionFor(e); if(!t && e.type !== 'match') return false;
+  if(t){ if((openFixOf() || {}).id === e.id){ delete S.ui.pendFix; save(); } else openSelection(t.id); }
+  else { S.ui.pendFix = {id: e.id, over: S.currentTeamId}; save(); }
+  ME.moveId = null; return true;
+}
+// who a fixture's register lists: its squad, with any borrowed players on its team sheet or ticked as here
+const registerSquad = e => { const t = selectionFor(e); return squadNames().filter(p => inSub(p, e.sub) || (t && numberOf(t, p.id)) || hereOf(e.id, p.id) === true); };
+// Team / Availability / Register for fixture e, the same on all three screens; cur is the one on show
+function evNav(e, cur){
+  const t = selectionFor(e), yes = avCounts(e).yes, here = registerSquad(e).filter(p => hereOf(e.id, p.id) === true).length;
+  const tabs = [(t || (e.type === 'match' && !e.cancelled && !evPast(e))) && ['team', 'Team', t ? pickedCount(t) : 0], ['avail', 'Availability', yes], ['reg', 'Register', here]].filter(Boolean);
+  return `<div class="evnav" role="group" aria-label="${esc(evTitle(e))}">${tabs.map(([k, l, n]) => `<button type="button" class="${k === cur ? 'on' : ''}" data-evnav="${k}"${k === cur ? ' aria-current="true"' : ''}>${l} <b>${n}</b></button>`).join('')}</div>`;
+}
+function wireEvNav(e, cur, root){
+  $$('[data-evnav]', root).forEach(b => b.addEventListener('click', () => { const k = b.dataset.evnav; if(k === cur) return;
+    if(k === 'avail') return showEvent(S.sync.group + '|' + e.id); if(k === 'reg') return showRegister(e);
+    const t = selectionFor(e); if(!t) chooseFix(e); else if((openFixOf() || {}).id !== e.id || pendingFix()) openSelection(t.id);
+    ME.moveId = null; closeSheet(); showTab('select'); }));
+}
 const selEventOf = t => t && t.eventId && syncing() ? fixData().events.find(e => e.id === t.eventId) || null : null;
 // Match day: a published team sheet, on its fixture's day, doubles as the register (tap a shirt to tick the player off)
 const matchDay = t => { const e = t && !isVersion(t) && t.forPlayers && selEventOf(t); return e && !e.cancelled && e.date === ymd(new Date()) ? e : null; };
@@ -8403,7 +8457,7 @@ function showHats(){
     ${canHelp() ?'<button class="btn ghost wide" id="hatHelp">Help for coaches and admins</button>' : ''}
     <p class="hint">A code can join you to a team or club, make you a coach or admin, or link your child: it does whatever it was made for.</p>
     <p class="hint">Each role has its own tabs. Coaches, team admins, club admins, players and parents each see only their own tools.</p>
-    <p class="hint" style="text-align:center">Version 16 Dec 2026, 10:24</p>`,
+    <p class="hint" style="text-align:center">Version 16 Dec 2026, 10:38</p>`,
     el => {
       $$('[data-hat]', el).forEach(b => b.addEventListener('click', () => { const [kind, id] = b.dataset.hat.split('|'); setHat(hs.find(x => x.kind === kind && x.id === id)); }));
       $('#hatJoin', el).addEventListener('click', () => { closeSheet(); showGate(true); });
@@ -9220,6 +9274,8 @@ const HELP = [
     <li>A new team sheet fills itself from the players who said they’re <b>Available</b>: as many as possible in a position they play, the rest on the bench, then those who said <b>Maybe</b> at the end of the bench.</li>
     <li>Change any shirt from its drop-down. The players who play that position are listed first. Picking someone who already has a shirt swaps the two.</li></ol>
     <p>Empty shirts are yellow, borrowed players blue. <b>Not picked</b> at the bottom lists who is left.</p>`],
+  ['Switch between a fixture’s team, availability and register', '', 'coach|select fix squad', `<p>Each fixture has three screens: <b>Team</b>, <b>Availability</b> and <b>Register</b>. The row with those names is on all three, so tap one to switch. The numbers are how many are picked, available and here.</p>
+    <p>The fixture you open stays the one the app is on: it’s lit at the top of <b>Selection</b>, marked <b>Open now</b> on <b>Fixtures</b>, and <b>Squad</b> shows its shirts and replies. To change it, tap another fixture on Fixtures, or at the top of Selection.</p>`],
   ['Reselect the team when availability changes', '', 'coach|select fix', `<ol><li>On the <b>Selection</b> tab, open the fixture’s team sheet and tap <b>↻ Reselect team</b>.</li>
     <li>Choose who to pick from: <b>Availability</b> (the latest replies), <b>Register</b> (only players ticked as here) or <b>Both</b> (players who are here first, then the other replies). The register can be used once someone is ticked as here.</li>
     <li>Check who comes in, drops out or changes shirt, then tap <b>Reselect</b>.</li></ol>
@@ -9321,7 +9377,7 @@ async function sendSupport(place, topic, msg, email){
   const id = now + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(36).padStart(2, '0')).join('');
   await fb('POST', ':commit', {writes: [{update: {name: DOCNAME('support/' + id), fields: {kind: sv(place.kind), club: sv(place.club), group: sv(place.group),
     name: sv(place.name), who: sv(place.who), topic: sv(topic), msg: sv(msg), email: sv(email), by: sv(uid), at: {integerValue: String(now)}, status: sv('new'),
-    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('16 Dec 2026, 10:24'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
+    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('16 Dec 2026, 10:38'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
     currentDocument: {exists: false}}]});
 }
 // this phone's requests and their answers, newest first
@@ -9840,21 +9896,21 @@ async function clearHere(evId, pid, z = S.sync){
 }
 // the register for an event (coaches): the squad, less anyone who said they can't come (unless they've been marked)
 function showRegister(e){
-  const z = S.sync, h = p => hereOf(e.id, p.id), squad = squadNames().filter(p => inSub(p, e.sub));
+  const z = S.sync, h = p => hereOf(e.id, p.id), squad = registerSquad(e), t = selectionFor(e);
   const names = squad.filter(p => statusOf(e.id, p.id) !== 'no' || h(p) !== null), out = squad.length - names.length;
   const count = v => names.filter(p => h(p) === v).length;
-  openSheet(`<div class="eyebrow">Register · ${esc(evWhen(e))}</div><h2>${esc(evTitle(e))}</h2>
+  openSheet(`<div class="eyebrow">Register · ${esc(evWhen(e))}</div><h2>${esc(evTitle(e))}</h2>${evNav(e, 'reg')}
     <p class="muted"><span class="st-yes">${count(true)} here</span> · <span class="st-no">${count(false)} away</span> · ${count(null)} not marked${out ? ` · ${out} can’t come (not listed)` : ''}</p>
     ${squad.filter(p => headOut(e, p.id)).map(p => `<p class="st-no">${esc(p.name)} · ${headText(p.id)}</p>`).join('')}
     ${names.map(p => { const st = statusOf(e.id, p.id), a = (z.attend || {})[avKey(e.id, p.id)];
-      return `<div class="mem"><div><b>${esc(p.name)}</b><small>${st ? AV.find(x => x[0] === st)[1] : 'No reply'}${a && a.who ? ' · marked by ' + esc(a.who) : ''}</small></div>
+      return `<div class="mem"><div><b>${esc(p.name)}</b><small>${t && numberOf(t, p.id) ? `No. ${numberOf(t, p.id)} · ` : ''}${st ? AV.find(x => x[0] === st)[1] : 'No reply'}${a && a.who ? ' · marked by ' + esc(a.who) : ''}</small></div>
         <button class="avb yes${h(p) === true ? ' on' : ''}" data-rh="${p.id}|1">Here</button><button class="avb no${h(p) === false ? ' on' : ''}" data-rh="${p.id}|0">Away</button></div>`; }).join('')
       || '<p class="hint">No players in the squad yet.</p>'}
-    <button class="btn ghost wide" id="rgBack">Back to the event</button>`,
+    <button class="btn ghost wide" data-close>Close</button>`,
     el => {
       $$('[data-rh]', el).forEach(b => b.addEventListener('click', async () => { const [pid, v] = b.dataset.rh.split('|'); b.disabled = true;
-        try { await setHere(e.id, pid, v === '1'); keepPlace(() => showRegister(e)); } catch(err){ b.disabled = false; toast(niceErr(err)); } }));
-      $('#rgBack', el).addEventListener('click', () => showEvent(S.sync.group + '|' + e.id));
+        try { await setHere(e.id, pid, v === '1'); renderAll(); keepPlace(() => showRegister(e)); } catch(err){ b.disabled = false; toast(niceErr(err)); } }));
+      wireEvNav(e, 'reg', el);
     });
 }
 // attendance across the events a register was taken for (coaches); one a player said they couldn't come to doesn't count
