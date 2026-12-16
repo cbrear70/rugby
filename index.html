@@ -422,6 +422,7 @@ body.romove #edPlayers, body.romove #edBanner, body.romove #edPasses, body.romov
 .mdesc{color:var(--muted);font-size:13.5px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .mmeta{font-size:12px;color:var(--muted);letter-spacing:.03em}
 .mact{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
+#rsBox{display:flex;flex-direction:column;gap:12px}#rsBox .row-btns{margin:0}.reselrow{margin:0 0 10px}#rsBox .chip:disabled,#rsBox .btn:disabled{opacity:.4}
 .mcard.plcard.tapcard .mname{font-size:16px;line-height:1.15}
 .mcard.hasmenu{position:relative;padding-right:52px}
 .cmbtn{position:absolute;top:4px;right:4px;width:44px;height:44px;background:none;border:0;color:var(--muted);font:800 22px/1 var(--body)}
@@ -1085,35 +1086,77 @@ function selectionForEvent(e){
   }
   S.currentTeamId = t.id; save(); return {t, base, auto};
 }
+// the players on another team sheet the same day as fixture e (not counting the draft t is a coach's version of)
+const pickedElsewhere = (t, e) => new Set(S.teams.filter(x => x.id !== t.id && x.id !== t.variantOf && x.eventId && (v => v && v.date === e.date)(selEventOf(x)))
+  .flatMap(x => Object.values(x.selection || {}).map(sl => sl && sl.playerId).filter(Boolean)));
 // A new fixture's team sheet, filled from the players who said they're available: each starting shirt gets someone who
 // plays its position where possible (the most players placed in their positions, the players with fewest positions
 // first), the shirts left get the rest, and everyone else goes on the bench (its size stays as set: whoever doesn't fit
 // is left unpicked, and the toast says how many), with the players who said maybe after them (never starting).
 // Players on another team sheet that day are left for that one. Colours and shirt spots stay as copied.
+// from: who to pick from instead ({pool, maybes, first}, see reselectPool); the ids in first get shirts before the rest.
 // Returns {starters, bench, fits, left} for the toast.
-function autoPick(t, e){
+function autoPick(t, e, from){
   for(const n in t.selection) if(t.selection[n]) delete t.selection[n].playerId;
-  const busy = new Set(S.teams.filter(x => x !== t && x.eventId && (v => v && v.date === e.date)(selEventOf(x)))
-    .flatMap(x => Object.values(x.selection || {}).map(sl => sl && sl.playerId).filter(Boolean)));
+  const busy = pickedElsewhere(t, e), first = p => from && from.first.has(p.id) ? 1 : 0;
   const said = k => squadSorted().filter(p => inSub(p, e.sub) && statusOf(e.id, p.id) === k && !busy.has(p.id));
-  const pool = said('yes'), maybes = said('maybe');
+  const pool = from ? from.pool : said('yes'), maybes = from ? from.maybes : said('maybe');
   const shirts = pitchNums(t), want = n => shirtPositions(n, t), fits = (p, n) => playsFor(p, want(n));
   // bipartite matching (augmenting paths), specialists first, a shirt's own position (e.g. Loose head) before its group (Prop)
   const rank = (p, n) => { const mine = posList(p.pos), w = want(n); return Math.min(...mine.map(x => w.indexOf(x)).filter(i => i >= 0)); };
-  const order = [...pool].filter(p => shirts.some(n => fits(p, n))).sort((a, b) => shirts.filter(n => fits(a, n)).length - shirts.filter(n => fits(b, n)).length);
+  const order = [...pool].filter(p => shirts.some(n => fits(p, n))).sort((a, b) => first(b) - first(a) || shirts.filter(n => fits(a, n)).length - shirts.filter(n => fits(b, n)).length);
   const owner = {};
   const place = (p, seen) => { for(const n of shirts.filter(n => fits(p, n)).sort((x, y) => rank(p, x) - rank(p, y))){ if(seen.has(n)) continue; seen.add(n);
     if(!owner[n] || place(owner[n], seen)){ owner[n] = p; return true; } } return false; };
   for(const p of order) place(p, new Set());
   const placed = new Set(Object.values(owner).map(p => p.id)), fitsCount = placed.size;
   // empty starting shirts: players with no position set first, then anyone left
-  const rest = pool.filter(p => !placed.has(p.id)).sort((a, b) => !!posList(a.pos).length - !!posList(b.pos).length);
+  const rest = pool.filter(p => !placed.has(p.id)).sort((a, b) => first(b) - first(a) || !!posList(a.pos).length - !!posList(b.pos).length);
   for(const n of shirts) if(!owner[n] && rest.length) owner[n] = rest.shift();
   const bench = rest.concat(maybes);
   benchNums(t).forEach((n, i) => { if(bench[i]) owner[n] = bench[i]; });
   for(const n in owner) t.selection[n] = Object.assign({}, t.selection[n] || {}, {playerId: owner[n].id});
   const onBench = benchNums(t).filter(n => owner[n]).length;
   return {starters: shirts.filter(n => owner[n]).length, bench: onBench, maybe: benchNums(t).filter(n => owner[n] && maybes.includes(owner[n])).length, fits: fitsCount, left: Math.max(0, bench.length - onBench), from: pool.length};
+}
+/* Reselect: pick team sheet t again, from how things stand now. by says who can be picked:
+     avail     those who replied Available, then Maybe at the end of the bench (as a new team sheet is)
+     register  only those ticked as here, whatever they replied
+     both      those ticked as here first, then those who replied and haven't been marked either way
+   Never: anyone marked Away on the register, stood down after a head injury, or on another team sheet that day.
+   Borrowed players count if they're on the sheet now or ticked as here (their reply may be to their own fixture). */
+function reselectPool(t, e, by){
+  const busy = pickedElsewhere(t, e), here = p => hereOf(e.id, p.id), day = fixData().events.filter(v => v.id !== e.id && v.date === e.date);
+  const reply = p => statusOf(e.id, p.id) || (inSub(p, e.sub) ? '' : day.filter(v => inSub(p, v.sub)).map(v => statusOf(v.id, p.id)).find(Boolean) || '');
+  const can = squadSorted().filter(p => (inSub(p, e.sub) || numberOf(t, p.id) || here(p) === true) && here(p) !== false && !headOut(e, p.id) && !busy.has(p.id));
+  const there = by === 'avail' ? [] : can.filter(p => here(p) === true), rest = by === 'register' ? [] : can.filter(p => !there.includes(p));
+  return {pool: there.concat(rest.filter(p => reply(p) === 'yes')), maybes: rest.filter(p => reply(p) === 'maybe'), first: new Set(there.map(p => p.id))};
+}
+// what reselecting would do, without doing it: {auto, pool, on, off, moved, left, subs} (players; subs: later teams' subs would go)
+function reselectPreview(t, e, by){
+  const x = clone(t), from = reselectPool(t, e, by), auto = autoPick(x, e, from), all = from.pool.concat(from.maybes);
+  const shirts = allShirts(t), was = shirts.map(n => playerAt(t, n)).filter(Boolean), now = shirts.map(n => playerAt(x, n)).filter(Boolean);
+  return {auto, pool: all, on: now.filter(p => !numberOf(t, p.id)), off: was.filter(p => !numberOf(x, p.id)),
+    moved: now.filter(p => numberOf(t, p.id) && numberOf(t, p.id) !== numberOf(x, p.id)), left: all.filter(p => !numberOf(x, p.id)), subs: [2, 3, 4].some(k => (t['half' + k] || []).length)};
+}
+// do it. draft: a published sheet goes back to a draft. The subs made for later teams go, as they were for the old
+// team. What was there is kept on this phone until the sheet next changes, for Undo.
+let RESEL = null;
+const reselState = t => JSON.stringify([Object.entries(t.selection).filter(([, sl]) => sl && sl.playerId).map(([n, sl]) => [n, sl.playerId]), !!t.forPlayers, t.half2, t.half3, t.half4]);
+function reselect(t, e, by, draft){
+  if(readOnlySheet(t)) return null;
+  const keep = clone({selection: t.selection, forPlayers: !!t.forPlayers, half2: t.half2, half3: t.half3, half4: t.half4});
+  const auto = autoPick(t, e, reselectPool(t, e, by));
+  for(const k of [2, 3, 4]) delete t['half' + k];
+  if(draft) delete t.forPlayers;
+  RESEL = {id: t.id, keep, now: reselState(t)}; save(); return auto;
+}
+const canUndoReselect = t => !!RESEL && RESEL.id === t.id && RESEL.now === reselState(t) && !readOnlySheet(t);
+function undoReselect(t){
+  if(!canUndoReselect(t)) return false; const k = RESEL.keep; RESEL = null;
+  t.selection = k.selection; if(k.forPlayers) t.forPlayers = true; else delete t.forPlayers;
+  for(const h of ['half2', 'half3', 'half4']) if(k[h]) t[h] = k[h]; else delete t[h];
+  save(); return true;
 }
 
 const SAMPLE_NAMES = new Set(['Tom Hadley','Rhys Palmer','Sam Okafor','Jack Whitmore','Luke Brennan','Owen Fisher','Dan Mercer','Callum Reid','Ben Ashworth','Harry Lowe','Josh Keane','Matt Doyle','Will Carrick','Alfie Brooks','Ethan Price','Joe Tanner','Finn Gallagher','Nathan Cole','Ollie Stroud','Kieran Walsh','George Pym','Aaron Vail','Liam Hext','Max Rowley','Ryan Dunne','Isaac Burnell']);
@@ -1907,6 +1950,8 @@ function renderSelect(){
     : ` <button class="chip" id="myVer">My version</button>`;
   const verNote = isVersion(t) ? `<div class="evnote vnote"><b>${esc(t.by || 'A coach')}’s version</b> of ${esc(draft.name)} · ${changesText(t)}<p class="hint">${ro ? 'Only ' + esc(t.by || 'that coach') + ' can change it.' : 'Only you can change it. It can’t be published: the draft is the one players see.'}</p></div>` : '';
   const verList = vers.length ? `<div class="mact versions"><span class="muted">Versions:</span>${isVersion(t) ? `<button class="chip" data-ver="${draft.id}">Draft</button>` : ''}${vers.map(v => `<button class="chip${v === t ? ' on' : ''}" data-ver="${v.id}">${esc(v.by || 'Coach')} · ${changesText(v).replace(' changed', '')}</button>`).join('')}</div>` : '';
+  // a fixture's sheet can be picked again from the latest replies or the register, until the day is over
+  const canResel = !!linked && !linked.cancelled && !evPast(linked) && !ro;
   // the selection's own players not on this sheet: those who can play first, then the rest (folded away below the sheet).
   // On match day it's a register: tap a player to tick them off as there, again to undo (the order stays put)
   const unpicked = squadSorted().filter(p => (!own || subOfPlayer(p) === own) && !numberOf(t, p.id)).sort((a, b) => md ? 0 : canPlay(b) - canPlay(a));
@@ -1929,6 +1974,7 @@ function renderSelect(){
     ${md ? (ps => `<p class="mdnote"><b>Register</b> · <span class="st-yes">${ps.filter(here).length} of ${ps.length} here</span> · <span class="muted">tap a shirt when they arrive</span></p>`)(allShirts(t).map(n => playerAt(t, n)).filter(Boolean))
     : t.eventId && fixOn() ? `<div class="evnote">${linked ? `Team sheet for <b>${esc(evTitle(linked))}</b> · ${esc(evWhen(linked))}<p class="hint">${avSummary(linked)}</p>` : 'The fixture this team sheet was for has been deleted.'}</div>`
     : ev ? `<p class="hint">Not a fixture’s team sheet. Availability shown is for <b>${esc(evTitle(ev))}</b> · ${esc(evWhen(ev).split(' · ')[0])}: tap a fixture above to pick its team.</p>` : ''}
+    ${canResel ? `<div class="mact reselrow"><button class="chip" id="reSel">↻ Reselect team</button>${canUndoReselect(t) ? '<button class="chip" id="reUndo">Undo reselect</button>' : ''}</div>` : ''}
     <div class="section-h"><span>${startersLabel(t)} · ${starters}/${N}</span><span>${t.eventId && syncing() && !isVersion(t) ? `<button class="chip${t.forPlayers ? ' pubd' : ' on'}" id="pubSel">${t.forPlayers ? 'Published ✓' : 'Publish'}</button> ` : ''}${verBtns}</span></div>${verNote}${verList}
     ${onPitch.map(row).join('')}
     ${B ? `<div class="section-h"><span>Replacements · ${bench}/${B}</span></div>${subs.map(row).join('')}` : ''}
@@ -1964,12 +2010,50 @@ function renderSelect(){
     ? askConfirm('Unpublish the team sheet?', 'Players and parents stop seeing it, and their fixture cards stop saying who is selected.', 'Unpublish', () => { delete t.forPlayers; save(); renderSelect(); runSync(null, true); toast('Team sheet unpublished'); })
     : allShirts(t).some(n => { const p = playerAt(t, n); return p && headBars(t, p.id); }) ? toast(`Take off first (head injury): ${allShirts(t).map(n => playerAt(t, n)).filter(p => p && headBars(t, p.id)).map(p => p.name).join(', ')}`)
     : askConfirm('Publish the team sheet?', `Players and parents see who is picked${linked ? ' for ' + evTitle(linked) : ''}, and picked players get an update. Changes you make afterwards are sent on their own, shortly after you make them.`, 'Publish', () => { t.forPlayers = true; save(); renderSelect(); runSync(null, true); toast('Team sheet published'); }));
+  const rs = $('#reSel', el); if(rs) rs.addEventListener('click', () => showReselect(t.id));
+  const ru = $('#reUndo', el); if(ru) ru.addEventListener('click', () => { const pub = !!t.forPlayers;
+    if(undoReselect(t)){ renderAll(); if(pub !== !!t.forPlayers) runSync(null, true); toast('Back to the team before'); } else renderSelect(); });
   // coach versions: open mine (made from the draft the first time), another coach's, the draft, or delete mine
   const mv = $('#myVer', el); if(mv) mv.addEventListener('click', () => { const fresh = !versionsOf(draft).some(isMyVersion), v = myVersion(draft);
     openSelection(v.id); ME.moveId = null; renderAll(); if(fresh){ toast('Your version: change players or shirts. Every coach can see it.'); runSync(null, true); } });
   $$('[data-ver]', el).forEach(b => b.addEventListener('click', () => { openSelection(b.dataset.ver); ME.moveId = null; renderAll(); }));
   const dv = $('#delVer', el); if(dv) dv.addEventListener('click', () => askConfirm('Delete your version?', 'The draft and the other coaches’ versions stay.', 'Delete my version', () => {
     deleteSelection(t.id); openSelection(draft.id); renderAll(); runSync(null, true); toast('Your version deleted'); }));
+}
+
+// Reselect: choose who to pick from, see what would change, then do it. Opens with what the phone knows, and redraws
+// once the latest replies and register are in. A published sheet goes back to a draft, or is updated as it is.
+function showReselect(tid){
+  const RS = [['avail', 'Availability'], ['register', 'Register'], ['both', 'Both']]; let chosen = '', now = '', state = 'loading', box = null;
+  const get = () => { const t = S.teams.find(x => x.id === tid), e = t && selEventOf(draftOf(t) || t); return t && e ? {t, e} : null; };
+  const names = ps => esc(ps.map(p => p.name).join(', '));
+  const draw = () => {
+    const g = get(); if(!g){ closeSheet(); return; } const {t, e} = g;
+    const ticked = Object.entries((S.sync || {}).attend || {}).some(([k, a]) => k.startsWith(e.id + '_') && a.here);
+    const by = !ticked ? 'avail' : chosen || 'both'; now = by;
+    const v = reselectPreview(t, e, by), a = v.auto, same = !v.on.length && !v.off.length && !v.moved.length;
+    const line = (l, ps, cls) => ps.length ? `<div class="mem"><div><b class="${cls}">${l} · ${ps.length}</b><small>${names(ps)}</small></div></div>` : '';
+    box.innerHTML = `<div class="eyebrow">${esc(evTitle(e))} · ${esc(evWhen(e))}</div><h2>Reselect the team</h2>
+      <div class="field"><div class="field-label">Pick from</div><div class="cats">${RS.map(([k, l]) => `<button type="button" class="chip${by === k ? ' on' : ''}" data-rsby="${k}" aria-pressed="${by === k}"${k !== 'avail' && !ticked ? ' disabled' : ''}>${l}</button>`).join('')}</div>
+        <p class="hint">${!ticked ? 'Players who said they’re available, then maybes at the end of the bench. The register can be used once someone is ticked as here.'
+          : by === 'avail' ? 'Players who said they’re available, then maybes at the end of the bench. Anyone marked away is left out.'
+          : by === 'register' ? 'Only players ticked as here on the register.' : 'Players ticked as here first, then anyone available or maybe who isn’t marked away.'}</p></div>
+      <p class="muted" role="status">${state === 'loading' ? 'Checking the latest replies…' : state === 'offline' ? '<span class="st-maybe">Couldn’t check for new replies: using the last ones on this phone.</span>' : 'Replies and register are up to date.'}</p>
+      ${v.pool.length ? `<p class="avsum"><b>${a.starters}</b> starting (${a.fits} in their position) · <b>${a.bench}</b> on the bench</p>
+        ${same ? '<p class="hint">The team would stay exactly as it is.</p>' : line('Coming in', v.on, 'st-yes') + line('Dropping out', v.off, 'st-no') + line('Changing shirt', v.moved, '')}${line('No room for', v.left, 'st-maybe')}
+        ${same ? '' : `<p class="hint">This picks the whole team again, so shirts you chose by hand may change.${v.subs ? ' Subs planned for later teams are cleared.' : ''}${t.forPlayers ? ' The team is published: go back to a draft to check it first, or players and parents see the new team straight away.' + (matchDay(t) ? ' The shirts work as the register again once you publish.' : '') : ''}</p>`}`
+        : '<p class="empty">Nobody to pick from yet.</p>'}
+      <div class="row-btns">${t.forPlayers ? `<button class="btn" data-rsgo="draft">Reselect as a draft</button><button class="btn ghost" data-rsgo="live">Reselect and keep published</button>` : '<button class="btn" data-rsgo="">Reselect</button>'}<button class="btn ghost" data-close>Cancel</button></div>`;
+    $('[data-close]', box).addEventListener('click', closeSheet); // (openSheet wires only what it's given)
+    $$('[data-rsby]', box).forEach(b => b.addEventListener('click', () => { chosen = b.dataset.rsby; keepPlace(draw); }));
+    $$('[data-rsgo]', box).forEach(b => { b.disabled = state === 'loading' || same || !v.pool.length; b.addEventListener('click', () => {
+      const g = get(); if(!g) return closeSheet(); const how = b.dataset.rsgo, r = reselect(g.t, g.e, now, how === 'draft');
+      closeSheet(); if(!r) return; ME.moveId = null; renderAll(); if(how) runSync(null, true);
+      toast(`Team reselected: ${r.starters} starting, ${r.bench} on the bench${how === 'draft' ? '. Publish it when you’re happy' : ''}`); }); });
+  };
+  openSheet('<div id="rsBox"></div>', el => { box = $('#rsBox', el); draw(); });
+  const live = () => box && box.isConnected && !sheetEl.hidden;
+  loadFixtures().then(() => { state = 'ok'; }, () => { state = 'offline'; }).then(() => { if(live()) keepPlace(draw); if(TAB === 'select') renderSelect(); });
 }
 
 /* ---------- DRILL ACTIONS ----------
@@ -9136,6 +9220,10 @@ const HELP = [
     <li>A new team sheet fills itself from the players who said they’re <b>Available</b>: as many as possible in a position they play, the rest on the bench, then those who said <b>Maybe</b> at the end of the bench.</li>
     <li>Change any shirt from its drop-down. The players who play that position are listed first. Picking someone who already has a shirt swaps the two.</li></ol>
     <p>Empty shirts are yellow, borrowed players blue. <b>Not picked</b> at the bottom lists who is left.</p>`],
+  ['Reselect the team when availability changes', '', 'coach|select fix', `<ol><li>On the <b>Selection</b> tab, open the fixture’s team sheet and tap <b>↻ Reselect team</b>.</li>
+    <li>Choose who to pick from: <b>Availability</b> (the latest replies), <b>Register</b> (only players ticked as here) or <b>Both</b> (players who are here first, then the other replies). The register can be used once someone is ticked as here.</li>
+    <li>Check who comes in, drops out or changes shirt, then tap <b>Reselect</b>.</li></ol>
+    <p>If the team is published, <b>Reselect as a draft</b> takes it back from players and parents until you publish it again; <b>Reselect and keep published</b> sends them the new team. <b>Undo reselect</b> puts the old team back, until you change something or close the app.</p>`],
   ['Publish a team sheet', '', 'coach|select fix', `<p>On the <b>Selection</b> tab, tap <b>Publish</b> next to My version. Until then players and parents see nothing about the team.</p>
     <p>Once published, the fixture card turns green with <b>TEAM SELECTED</b>, picked players get an update, and tapping the card shows the team on the pitch. Changes you make afterwards are sent on their own shortly after you make them; players and parents see them the next time they open the app. Tap <b>Published ✓</b> to take it back.</p>`],
   ['Make your own version of a team sheet', '', 'coach|select', `<p>On a team sheet, tap <b>My version</b>. You get your own copy to change, players or shirts, without touching the draft. Every coach can see it, but only you can change it.</p>
