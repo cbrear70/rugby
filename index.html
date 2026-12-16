@@ -424,7 +424,7 @@ body.romove #edPlayers, body.romove #edBanner, body.romove #edPasses, body.romov
 .mact{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
 #rsBox{display:flex;flex-direction:column;gap:12px}#rsBox .row-btns{margin:0}.evnav{display:flex;margin:0 0 12px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--panel2);flex:none}.evnav button{flex:1 1 auto;min-height:44px;padding:6px 8px;border:0;border-left:1px solid var(--line);background:none;color:var(--ink);font:600 14px/1.2 var(--body)}.evnav button:first-child{border-left:0}.evnav button.on{background:var(--accent);color:var(--accent-ink)}.sheet .evnav{margin:0}
 .evcard[data-cur]{outline:2px solid var(--accent);outline-offset:-1px}.evcur{font:800 12px/1 var(--display);letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin-bottom:5px}
-.reselrow{margin:0 0 10px}#rsBox .chip:disabled,#rsBox .btn:disabled{opacity:.4}
+.sheet>.eyebrow,#rsBox>.eyebrow{padding-right:52px}.reselrow{margin:0 0 10px}#rsBox .chip:disabled,#rsBox .btn:disabled{opacity:.4}
 .mcard.plcard.tapcard .mname{font-size:16px;line-height:1.15}
 .mcard.hasmenu{position:relative;padding-right:52px}
 .cmbtn{position:absolute;top:4px;right:4px;width:44px;height:44px;background:none;border:0;color:var(--muted);font:800 22px/1 var(--body)}
@@ -1121,16 +1121,20 @@ function autoPick(t, e, from){
   const onBench = benchNums(t).filter(n => owner[n]).length;
   return {starters: shirts.filter(n => owner[n]).length, bench: onBench, maybe: benchNums(t).filter(n => owner[n] && maybes.includes(owner[n])).length, fits: fitsCount, left: Math.max(0, bench.length - onBench), from: pool.length};
 }
+// the other team sheet player pid is on the same day as fixture e, if any (as pickedElsewhere)
+const otherSheetOf = (t, e, pid) => S.teams.find(x => x.id !== t.id && x.id !== t.variantOf && x.eventId && numberOf(x, pid) && (v => v && v.date === e.date)(selEventOf(x))) || null;
 /* Reselect: pick team sheet t again, from how things stand now. by says who can be picked:
      avail     those who replied Available, then Maybe at the end of the bench (as a new team sheet is)
      register  only those ticked as here, whatever they replied
      both      those ticked as here first, then those who replied and haven't been marked either way
-   Never: anyone marked Away on the register, stood down after a head injury, or on another team sheet that day.
+   Never: anyone marked Away on the register, stood down after a head injury, or on another team sheet that day (unless they're ticked as here for
+   this fixture and not for that one: then they come off that sheet, as when picked by hand on match day).
    Borrowed players count if they're on the sheet now or ticked as here (their reply may be to their own fixture). */
 function reselectPool(t, e, by){
   const busy = pickedElsewhere(t, e), here = p => hereOf(e.id, p.id), day = fixData().events.filter(v => v.id !== e.id && v.date === e.date);
   const reply = p => statusOf(e.id, p.id) || (inSub(p, e.sub) ? '' : day.filter(v => inSub(p, v.sub)).map(v => statusOf(v.id, p.id)).find(Boolean) || '');
-  const can = squadSorted().filter(p => (inSub(p, e.sub) || numberOf(t, p.id) || here(p) === true) && here(p) !== false && !headOut(e, p.id) && !busy.has(p.id));
+  const can = squadSorted().filter(p => (inSub(p, e.sub) || numberOf(t, p.id) || here(p) === true) && here(p) !== false && !headOut(e, p.id)
+    && (!busy.has(p.id) || (by !== 'avail' && here(p) === true && hereOf(otherSheetOf(t, e, p.id).eventId, p.id) !== true)));
   const there = by === 'avail' ? [] : can.filter(p => here(p) === true), rest = by === 'register' ? [] : can.filter(p => !there.includes(p));
   return {pool: there.concat(rest.filter(p => reply(p) === 'yes')), maybes: rest.filter(p => reply(p) === 'maybe'), first: new Set(there.map(p => p.id))};
 }
@@ -1138,7 +1142,12 @@ function reselectPool(t, e, by){
 function reselectPreview(t, e, by){
   const x = clone(t), from = reselectPool(t, e, by), auto = autoPick(x, e, from), all = from.pool.concat(from.maybes);
   const shirts = allShirts(t), was = shirts.map(n => playerAt(t, n)).filter(Boolean), now = shirts.map(n => playerAt(x, n)).filter(Boolean);
-  return {auto, pool: all, on: now.filter(p => !numberOf(t, p.id)), off: was.filter(p => !numberOf(x, p.id)),
+  // ticked as here but not used, and why; and those coming across from another team's sheet
+  const why = by === 'avail' ? [] : registerSquad(e).filter(p => hereOf(e.id, p.id) === true && !all.some(q => q.id === p.id))
+    .map(p => { const o = otherSheetOf(t, e, p.id); return {p, why: headOut(e, p.id) ? 'head injury' : o ? `also ticked as here for ${o.name}` : 'not shared with the team yet'}; });
+  const already = by === 'avail' ? [] : now.filter(p => hereOf(e.id, p.id) === true && numberOf(t, p.id));
+  const across = isVersion(t) ? [] : now.map(p => ({p, from: otherSheetOf(t, e, p.id)})).filter(x => x.from);
+  return {why, already, across, auto, pool: all, on: now.filter(p => !numberOf(t, p.id)), off: was.filter(p => !numberOf(x, p.id)),
     moved: now.filter(p => numberOf(t, p.id) && numberOf(t, p.id) !== numberOf(x, p.id)), left: all.filter(p => !numberOf(x, p.id)), subs: [2, 3, 4].some(k => (t['half' + k] || []).length)};
 }
 // do it. draft: a published sheet goes back to a draft. The subs made for later teams go, as they were for the old
@@ -1149,14 +1158,19 @@ function reselect(t, e, by, draft){
   if(readOnlySheet(t)) return null;
   const keep = clone({selection: t.selection, forPlayers: !!t.forPlayers, half2: t.half2, half3: t.half3, half4: t.half4});
   const auto = autoPick(t, e, reselectPool(t, e, by));
+  keep.off = [];
+  if(!isVersion(t)) for(const n of allShirts(t)){ const p = playerAt(t, n); let o;
+    while(p && (o = otherSheetOf(t, e, p.id))){ const k = numberOf(o, p.id); keep.off.push([o.id, k, p.id]); setSel(o, k, {playerId: null}); } }
   for(const k of [2, 3, 4]) delete t['half' + k];
   if(draft) delete t.forPlayers;
-  RESEL = {id: t.id, keep, now: reselState(t)}; save(); return auto;
+  RESEL = {id: t.id, keep, now: reselState(t)}; save(); auto.across = keep.off.length; return auto;
 }
 const canUndoReselect = t => !!RESEL && RESEL.id === t.id && RESEL.now === reselState(t) && !readOnlySheet(t);
 function undoReselect(t){
   if(!canUndoReselect(t)) return false; const k = RESEL.keep; RESEL = null;
   t.selection = k.selection; if(k.forPlayers) t.forPlayers = true; else delete t.forPlayers;
+  // those who came across go back, if their old shirt is still empty
+  for(const [tid, n, pid] of k.off || []){ const o = S.teams.find(x => x.id === tid); if(o && !playerAt(o, n) && !numberOf(o, pid)) setSel(o, n, {playerId: pid}); }
   for(const h of ['half2', 'half3', 'half4']) if(k[h]) t[h] = k[h]; else delete t[h];
   save(); return true;
 }
@@ -2049,27 +2063,29 @@ function showReselect(tid){
     const ticked = Object.entries((S.sync || {}).attend || {}).some(([k, a]) => k.startsWith(e.id + '_') && a.here);
     const by = !ticked ? 'avail' : chosen || 'both'; now = by;
     const v = reselectPreview(t, e, by), a = v.auto, same = !v.on.length && !v.off.length && !v.moved.length;
+    const whyNot = v.why.length ? `<div class="mem"><div><b class="st-no">Here, but can’t be used · ${v.why.length}</b><small>${esc(v.why.map(x => `${x.p.name} (${x.why})`).join(', '))}</small></div></div>` : '', none = state !== 'loading' && (same || !v.pool.length);
     const line = (l, ps, cls) => ps.length ? `<div class="mem"><div><b class="${cls}">${l} · ${ps.length}</b><small>${names(ps)}</small></div></div>` : '';
     box.innerHTML = `<div class="eyebrow">${esc(evTitle(e))} · ${esc(evWhen(e))}</div><h2>Reselect the team</h2>
       <div class="field"><div class="field-label">Pick from</div><div class="cats">${RS.map(([k, l]) => `<button type="button" class="chip${by === k ? ' on' : ''}" data-rsby="${k}" aria-pressed="${by === k}"${k !== 'avail' && !ticked ? ' disabled' : ''}>${l}</button>`).join('')}</div>
         <p class="hint">${!ticked ? 'Players who said they’re available, then maybes at the end of the bench. The register can be used once someone is ticked as here.'
           : by === 'avail' ? 'Players who said they’re available, then maybes at the end of the bench. Anyone marked away is left out.'
           : by === 'register' ? 'Only players ticked as here on the register.' : 'Players ticked as here first, then anyone available or maybe who isn’t marked away.'}</p></div>
-      <p class="muted" role="status">${state === 'loading' ? 'Checking the latest replies…' : state === 'offline' ? '<span class="st-maybe">Couldn’t check for new replies: using the last ones on this phone.</span>' : 'Replies and register are up to date.'}</p>
+      <p class="muted" role="status">${state === 'loading' ? 'Checking the latest replies…' : state === 'slow' ? '<span class="st-maybe">Still checking for new replies. You can go ahead with the ones on this phone.</span>' : state === 'offline' ? '<span class="st-maybe">Couldn’t check for new replies: using the last ones on this phone.</span>' : 'Replies and register are up to date.'}</p>
       ${v.pool.length ? `<p class="avsum"><b>${a.starters}</b> starting (${a.fits} in their position) · <b>${a.bench}</b> on the bench</p>
-        ${same ? '<p class="hint">The team would stay exactly as it is.</p>' : line('Coming in', v.on, 'st-yes') + line('Dropping out', v.off, 'st-no') + line('Changing shirt', v.moved, '')}${line('No room for', v.left, 'st-maybe')}
+        ${same ? `<p class="hint">Nothing to change: ${by === 'avail' ? 'this is already the team those replies give. Players ticked as here only count with Register or Both' : 'this is already the team it would pick, with everyone who can be used'}.</p>${line('Here, and already in the team', v.already, 'st-yes')}` : line('Coming in', v.on, 'st-yes') + line('Dropping out', v.off, 'st-no') + line('Changing shirt', v.moved, '')}${line('No room for', v.left, 'st-maybe')}${v.across.length ? `<div class="mem"><div><b class="st-maybe">Coming off another team · ${v.across.length}</b><small>${esc(v.across.map(x => `${x.p.name} (${x.from.name})`).join(', '))}</small></div></div>` : ''}${whyNot}
         ${same ? '' : `<p class="hint">This picks the whole team again, so shirts you chose by hand may change.${v.subs ? ' Subs planned for later teams are cleared.' : ''}${t.forPlayers ? ' The team is published: go back to a draft to check it first, or players and parents see the new team straight away.' + (matchDay(t) ? ' The shirts work as the register again once you publish.' : '') : ''}</p>`}`
-        : '<p class="empty">Nobody to pick from yet.</p>'}
-      <div class="row-btns">${t.forPlayers ? `<button class="btn" data-rsgo="draft">Reselect as a draft</button><button class="btn ghost" data-rsgo="live">Reselect and keep published</button>` : '<button class="btn" data-rsgo="">Reselect</button>'}<button class="btn ghost" data-close>Cancel</button></div>`;
+        : `<p class="empty">Nobody to pick from yet.</p>${whyNot}`}
+      <div class="row-btns">${none ? '' : state === 'loading' ? '<button class="btn" data-rsgo="" disabled>Checking…</button>' : t.forPlayers ? `<button class="btn" data-rsgo="draft">Reselect as a draft</button><button class="btn ghost" data-rsgo="live">Reselect and keep published</button>` : '<button class="btn" data-rsgo="">Reselect</button>'}<button class="btn ghost" data-close>${none ? 'Close' : 'Cancel'}</button></div>`;
     $('[data-close]', box).addEventListener('click', closeSheet); // (openSheet wires only what it's given)
     $$('[data-rsby]', box).forEach(b => b.addEventListener('click', () => { chosen = b.dataset.rsby; keepPlace(draw); }));
-    $$('[data-rsgo]', box).forEach(b => { b.disabled = state === 'loading' || same || !v.pool.length; b.addEventListener('click', () => {
+    $$('[data-rsgo]', box).forEach(b => { b.disabled = state === 'loading'; b.addEventListener('click', () => {
       const g = get(); if(!g) return closeSheet(); const how = b.dataset.rsgo, r = reselect(g.t, g.e, now, how === 'draft');
-      closeSheet(); if(!r) return; ME.moveId = null; renderAll(); if(how) runSync(null, true);
+      closeSheet(); if(!r) return; ME.moveId = null; renderAll(); if(how || r.across) runSync(null, true);
       toast(`Team reselected: ${r.starters} starting, ${r.bench} on the bench${how === 'draft' ? '. Publish it when you’re happy' : ''}`); }); });
   };
   openSheet('<div id="rsBox"></div>', el => { box = $('#rsBox', el); draw(); });
   const live = () => box && box.isConnected && !sheetEl.hidden;
+  setTimeout(() => { if(state === 'loading' && live()){ state = 'slow'; keepPlace(draw); } }, 5000); // a poor signal mustn't hold them up
   loadFixtures().then(() => { state = 'ok'; }, () => { state = 'offline'; }).then(() => { if(live()) keepPlace(draw); if(TAB === 'select') renderSelect(); });
 }
 
@@ -6937,7 +6953,7 @@ async function loadFixtures(z = S.sync){
     Object.assign(z, {role: m.role, kids: m.kids, status: m.status}); forgetTeamData(z); save(); return;
   }
   const [ev, av, ro, sq, sh] = got;
-  try { z.attend = {}; for(const d of await seen('attend')){ const f = d.fields || {}; z.attend[d.name.split('/').pop()] = {here: !!(f.here && f.here.booleanValue), who: f.who ? f.who.stringValue : '', at: +(f.at && f.at.integerValue || 0)}; } } catch(e){}
+  try { const at = {}; for(const d of await seen('attend')){ const f = d.fields || {}; at[d.name.split('/').pop()] = {here: !!(f.here && f.here.booleanValue), who: f.who ? f.who.stringValue : '', at: +(f.at && f.at.integerValue || 0)}; } z.attend = at; } catch(e){}
   try { await loadHead(z, seen); } catch(e){} // offline, or not allowed: what's known stays
   if(!viewerRole(z.role)) try { const sc = await fb('GET', `/groups/${g}/settings/scoring`); z.scoring = sc && sc.fields && sc.fields.mode ? sc.fields.mode.stringValue : 'tries'; } catch(e){}
   if(!viewerRole(z.role)) try { const tr = await fb('GET', `/groups/${g}/settings/training`); z.training = tr && tr.fields && tr.fields.json ? JSON.parse(tr.fields.json.stringValue) : null; } catch(e){}
@@ -8457,7 +8473,7 @@ function showHats(){
     ${canHelp() ?'<button class="btn ghost wide" id="hatHelp">Help for coaches and admins</button>' : ''}
     <p class="hint">A code can join you to a team or club, make you a coach or admin, or link your child: it does whatever it was made for.</p>
     <p class="hint">Each role has its own tabs. Coaches, team admins, club admins, players and parents each see only their own tools.</p>
-    <p class="hint" style="text-align:center">Version 16 Dec 2026, 10:38</p>`,
+    <p class="hint" style="text-align:center">Version 16 Dec 2026, 11:00</p>`,
     el => {
       $$('[data-hat]', el).forEach(b => b.addEventListener('click', () => { const [kind, id] = b.dataset.hat.split('|'); setHat(hs.find(x => x.kind === kind && x.id === id)); }));
       $('#hatJoin', el).addEventListener('click', () => { closeSheet(); showGate(true); });
@@ -9279,6 +9295,7 @@ const HELP = [
   ['Reselect the team when availability changes', '', 'coach|select fix', `<ol><li>On the <b>Selection</b> tab, open the fixture’s team sheet and tap <b>↻ Reselect team</b>.</li>
     <li>Choose who to pick from: <b>Availability</b> (the latest replies), <b>Register</b> (only players ticked as here) or <b>Both</b> (players who are here first, then the other replies). The register can be used once someone is ticked as here.</li>
     <li>Check who comes in, drops out or changes shirt, then tap <b>Reselect</b>.</li></ol>
+    <p>A player ticked as here for this game who is on another team’s sheet that day comes off that one, unless they’re ticked as here for both.</p>
     <p>If the team is published, <b>Reselect as a draft</b> takes it back from players and parents until you publish it again; <b>Reselect and keep published</b> sends them the new team. <b>Undo reselect</b> puts the old team back, until you change something or close the app.</p>`],
   ['Publish a team sheet', '', 'coach|select fix', `<p>On the <b>Selection</b> tab, tap <b>Publish</b> next to My version. Until then players and parents see nothing about the team.</p>
     <p>Once published, the fixture card turns green with <b>TEAM SELECTED</b>, picked players get an update, and tapping the card shows the team on the pitch. Changes you make afterwards are sent on their own shortly after you make them; players and parents see them the next time they open the app. Tap <b>Published ✓</b> to take it back.</p>`],
@@ -9377,7 +9394,7 @@ async function sendSupport(place, topic, msg, email){
   const id = now + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(36).padStart(2, '0')).join('');
   await fb('POST', ':commit', {writes: [{update: {name: DOCNAME('support/' + id), fields: {kind: sv(place.kind), club: sv(place.club), group: sv(place.group),
     name: sv(place.name), who: sv(place.who), topic: sv(topic), msg: sv(msg), email: sv(email), by: sv(uid), at: {integerValue: String(now)}, status: sv('new'),
-    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('16 Dec 2026, 10:38'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
+    role: sv(place.kind === 'club' ? 'Club admin' : 'Team admin'), version: sv('16 Dec 2026, 11:00'), device: sv(deviceLabel()), ua: sv(navigator.userAgent.slice(0, 400))}},
     currentDocument: {exists: false}}]});
 }
 // this phone's requests and their answers, newest first
@@ -9897,13 +9914,13 @@ async function clearHere(evId, pid, z = S.sync){
 // the register for an event (coaches): the squad, less anyone who said they can't come (unless they've been marked)
 function showRegister(e){
   const z = S.sync, h = p => hereOf(e.id, p.id), squad = registerSquad(e), t = selectionFor(e);
-  const names = squad.filter(p => statusOf(e.id, p.id) !== 'no' || h(p) !== null), out = squad.length - names.length;
+  const isOut = p => statusOf(e.id, p.id) === 'no' && h(p) === null, names = squad.filter(p => !isOut(p)), no = squad.filter(p => isOut(p) && !headOut(e, p.id)), out = squad.length - names.length;
   const count = v => names.filter(p => h(p) === v).length;
   openSheet(`<div class="eyebrow">Register · ${esc(evWhen(e))}</div><h2>${esc(evTitle(e))}</h2>${evNav(e, 'reg')}
-    <p class="muted"><span class="st-yes">${count(true)} here</span> · <span class="st-no">${count(false)} away</span> · ${count(null)} not marked${out ? ` · ${out} can’t come (not listed)` : ''}</p>
+    <p class="muted"><span class="st-yes">${count(true)} here</span> · <span class="st-no">${count(false)} away</span> · ${count(null)} not marked${out ? ` · ${out} said they can’t come` : ''}</p>
     ${squad.filter(p => headOut(e, p.id)).map(p => `<p class="st-no">${esc(p.name)} · ${headText(p.id)}</p>`).join('')}
-    ${names.map(p => { const st = statusOf(e.id, p.id), a = (z.attend || {})[avKey(e.id, p.id)];
-      return `<div class="mem"><div><b>${esc(p.name)}</b><small>${t && numberOf(t, p.id) ? `No. ${numberOf(t, p.id)} · ` : ''}${st ? AV.find(x => x[0] === st)[1] : 'No reply'}${a && a.who ? ' · marked by ' + esc(a.who) : ''}</small></div>
+    ${names.concat(no).map(p => { const st = statusOf(e.id, p.id), a = (z.attend || {})[avKey(e.id, p.id)];
+      return `${p === no[0] ? '<div class="section-h"><span>Said they can’t come</span></div><p class="hint">Tick anyone who turns up after all.</p>' : ''}<div class="mem"><div><b>${esc(p.name)}</b><small>${t && numberOf(t, p.id) ? `No. ${numberOf(t, p.id)} · ` : ''}${st ? AV.find(x => x[0] === st)[1] : 'No reply'}${a && a.who ? ' · marked by ' + esc(a.who) : ''}</small></div>
         <button class="avb yes${h(p) === true ? ' on' : ''}" data-rh="${p.id}|1">Here</button><button class="avb no${h(p) === false ? ' on' : ''}" data-rh="${p.id}|0">Away</button></div>`; }).join('')
       || '<p class="hint">No players in the squad yet.</p>'}
     <button class="btn ghost wide" data-close>Close</button>`,
